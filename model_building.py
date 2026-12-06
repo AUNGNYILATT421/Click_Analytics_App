@@ -11,17 +11,6 @@ from wordcloud import WordCloud
 from utils import new_line, short_list
 from data_check import class_balance
 from cross_validation import show_cross_validation
-from config import set_page_config
-from session_state import initial_state
-from data_loading import load_data
-import eda_module
-from missing_values_handler import handle_missing_values
-from CTGD import handle_categorical_data
-from scaling_functions import display_scaling_options
-from transformation_functions import display_transformation_options
-from feature_engineering import extract_feature, transform_feature, select_feature, show_dataframe
-from data_splitting import split_data
-from progress_bar import progress_bar
 from flaml import AutoML
 import io
 import re
@@ -30,6 +19,59 @@ import joblib
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler
+
+import threading
+
+# Several users can use the app at the same time: Streamlit runs every browser session in the same Python process.
+# FLAML's search keeps global state in that process, so two searches running at once break each other (one fails and the
+# other stops early). Searches therefore take turns on the server, while everything else in the app runs in parallel.
+# Separate processes would allow true parallel searches but would load the libraries and the data once per search,
+# which the free cloud plan's memory cannot afford.
+_SEARCH_LOCK = threading.Lock()
+_queue_lock = threading.Lock()
+_searches_waiting_or_running = 0
+
+def _user_still_connected():
+    # A user who closes the tab while waiting keeps their place unless we check: their turn would then train a model that
+    # nobody sees while everyone behind them waits. Streamlit reports whether the browser is still connected.
+    try:
+        from streamlit.runtime import get_instance
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        return get_instance().is_active_session(get_script_run_ctx().session_id)
+    except Exception:
+        return True   # if Streamlit can't tell (e.g. in tests), assume the user is still there
+
+def run_one_search_at_a_time(search):
+    global _searches_waiting_or_running
+    with _queue_lock:
+        _searches_waiting_or_running += 1
+    acquired = False
+    try:
+        acquired = _SEARCH_LOCK.acquire(blocking=False)
+        if not acquired:
+            waiting = st.empty()
+            while not acquired:
+                if not _user_still_connected():
+                    logging.warning("A user left while waiting to train; their place in the queue was given up")
+                    st.stop()
+                # Updating the message each second also lets Streamlit stop this wait if the user reruns the page
+                with _queue_lock:
+                    others = _searches_waiting_or_running - 1
+                waiting.info(f"The server is training a model for {others} other user{'s' if others != 1 else ''}. "
+                             "Models are trained one at a time, so yours will start automatically as soon as the server is free "
+                             "(with its full time budget).")
+                acquired = _SEARCH_LOCK.acquire(timeout=1)
+            waiting.empty()
+            if not _user_still_connected():   # left during the last second of waiting
+                logging.warning("A user left while waiting to train; their place in the queue was given up")
+                st.stop()
+        return search()
+    finally:
+        # Always give the turn back, even if the user leaves while waiting or training, so nobody waits forever
+        if acquired:
+            _SEARCH_LOCK.release()
+        with _queue_lock:
+            _searches_waiting_or_running -= 1
 
 IMPUTE_STRATEGIES = {"Mean": "mean", "Median": "median", "Most Frequent": "most_frequent"}
 SCALERS = {"Standard Scaling": StandardScaler, "MinMax Scaling": MinMaxScaler, "Robust Scaling": RobustScaler}
@@ -202,9 +244,12 @@ sample_weight = compute_sample_weight("balanced", y_train)   # passed to model.f
     # A Pipeline passes the search settings to its last step (the AutoML search) as "model__<setting>"
     fit_settings = {f"model__{k}": v for k, v in settings.items()} if isinstance(model, Pipeline) else settings
 
-    try:
+    def search():
         with st.spinner(f"Searching for the best model (up to {time_budget} seconds)..."):
             model.fit(X_train, y_train, **fit_settings)
+
+    try:
+        run_one_search_at_a_time(search)
     except Exception:
         # Full details go to the server logs; users see a friendly message
         logging.exception("Model training failed")

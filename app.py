@@ -1,16 +1,8 @@
 # Importing Libraries
 import streamlit as st
-
-# st.set_page_config(page_title="Click Analytics App", layout="wide")
-
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-import seaborn as sns
-import plotly.express as px
-import time
-from PIL import Image
-from wordcloud import WordCloud
 from utils import new_line
 from config import set_page_config
 from session_state import initial_state
@@ -659,7 +651,7 @@ print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
                     sets, metrics = list(metrics_df.index), list(metrics_df.columns)
                     long = metrics_df.rename_axis("Set").reset_index().melt("Set", var_name="Metric", value_name="Score")
                     set_colors = {"Train": "#2a78d6", "Validation": "#1baf7a", "Test": "#eb6834"}   # fixed colour per set
-                    columns = {1: 1, 2: 2, 4: 2}.get(len(metrics), 3)            # a grid that fits the page width
+                    columns = {1: 1, 2: 2, 4: 2}.get(len(metrics), 3)            # charts per row on a wide screen
                     base = alt.Chart().encode(x=alt.X("Set:N", sort=sets, title=None, axis=alt.Axis(labelAngle=0)),
                                               y=alt.Y("Score:Q", title=None, scale=alt.Scale(zero=True, nice=False)))
                     bars = base.mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=34).encode(
@@ -669,10 +661,13 @@ print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
                     # An invisible point 15% above the tallest bar of each chart leaves room for the value labels
                     long["Room"] = long.groupby("Metric")["Score"].transform("max").clip(lower=0) * 1.15
                     headroom = alt.Chart().mark_point(opacity=0).encode(y=alt.Y("Room:Q", title=None))
-                    chart = alt.layer(bars, labels, headroom, data=long).properties(width=int((600 - 70 * columns) / columns), height=170).facet(
-                        facet=alt.Facet("Metric:N", sort=metrics, title=None, header=alt.Header(labelFontSize=13, labelFontWeight="bold")),
-                        columns=columns).resolve_scale(y="independent")
-                    st.altair_chart(chart, use_container_width=False)
+                    # Each metric gets its own chart in a Streamlit column that stretches to the column's width.
+                    # On a phone the columns stack, so every chart is as wide as the screen instead of being cut off.
+                    for start in range(0, len(metrics), columns):
+                        for col, metric_name in zip(st.columns(columns), metrics[start:start + columns]):
+                            chart = alt.layer(bars, labels, headroom, data=long[long["Metric"] == metric_name]).properties(
+                                height=170, title=alt.TitleParams(metric_name, fontSize=13, fontWeight="bold", anchor="middle"))
+                            col.altair_chart(chart, width="stretch")
 
                     # Show ROC Curve as plot
                     if "AUC Score" in evaluation_metric:

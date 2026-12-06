@@ -1,6 +1,6 @@
 .snapshots/
 .vscode/
 __pycache__/
-my_env/
+my_venv/
 .pytest_cache/
 senior_project_thesis/
