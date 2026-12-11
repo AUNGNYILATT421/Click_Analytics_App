@@ -1,15 +1,19 @@
-# recipe.py
-# Records every change applied to the data (and the values learned from it), so a new row of data
-# can be prepared exactly the same way before prediction. Nothing is re-learned from the new data.
+"""
+recipe.py
+Records every change applied to the data (and the values learned from it), so a new row of data
+can be prepared exactly the same way before prediction. Nothing is re-learned from the new data.
+"""
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+from collections.abc import Callable, Iterable, Sequence
+from schemas import ColumnKind, InputSchema, RecipeStep
 
 
-def build_input_schema(df):
+def build_input_schema(df: pd.DataFrame) -> InputSchema:
     # The columns of the data as it was loaded, and what kind of value each one takes (used for the prediction form)
-    schema = {}
+    schema: InputSchema = {}
     for col in df.columns:
         s = df[col]
         if pd.api.types.is_bool_dtype(s):
@@ -28,7 +32,7 @@ def build_input_schema(df):
     return schema
 
 
-def input_kind(col, schema, recipe):
+def input_kind(col: str, schema: InputSchema, recipe: Sequence[RecipeStep]) -> ColumnKind:
     # The kind of value to ask for: a column stored as text but converted to numbers before training
     # (e.g. Telco's TotalCharges, which has blank values) is entered as a number, then converted the same way
     for step in recipe:
@@ -37,19 +41,19 @@ def input_kind(col, schema, recipe):
     return schema[col]["kind"]
 
 
-def record_step(step):
+def record_step(step: RecipeStep) -> None:
     # Called by every operation that changes the data, right after it is applied
     st.session_state.setdefault('recipe', []).append(step)
 
 
-def required_inputs(recipe, original_columns, model_columns):
+def required_inputs(recipe: list[RecipeStep], original_columns: list[str], model_columns: list[str]) -> list[str]:
     # The original columns a new row needs: those the model's features are built from (directly or through other steps)
     sources = feature_sources(recipe, original_columns)
     needed = set().union(*(sources.get(col, set()) for col in model_columns))
     return [col for col in original_columns if col in needed]
 
 
-def feature_sources(recipe, original_columns):
+def feature_sources(recipe: list[RecipeStep], original_columns: list[str]) -> dict[str, set[str]]:
     # For every column at the end of the recorded steps: the original columns it is built from
     deps = {col: {col} for col in original_columns}
     for step in recipe:
@@ -69,7 +73,8 @@ def feature_sources(recipe, original_columns):
     return deps
 
 
-def target_steps(recipe, target):
+def target_steps(recipe: list[RecipeStep], target: str) -> list[str]:
+    # Returns the labels of those steps
     # Recorded steps that changed the target column itself (its predictions are then on that changed scale)
     changing = ("convert", "ordinal", "count_frequency", "scale", "transform", "constant")
     return [step["label"] for step in recipe
@@ -80,18 +85,20 @@ class StepProblem(Exception):
     pass
 
 
-def _present(rows, cols):
+def _present(rows: pd.DataFrame, cols: Iterable[str]) -> list[str]:
+    # The columns of cols that rows actually has (cols can be a list, or a dict whose keys are column names)
     return [c for c in cols if c in rows.columns]
 
 
-def _drop_bad(rows, bad, message, problems):
+def _drop_bad(rows: pd.DataFrame, bad: pd.Series, message: Callable[[int], str], problems: dict[int, str]) -> pd.DataFrame:
+    # bad: True/False per row; message: builds the explanation for one row index; problems is filled in place
     # Remove rows that can't be prepared, remembering why (the first problem of each row is kept)
     for i in rows.index[bad]:
         problems.setdefault(i, message(i))
     return rows[~bad]
 
 
-def _convert_rows(s, to):
+def _convert_rows(s: pd.Series, to: str) -> tuple[pd.Series, pd.Series]:
     # Vectorised version of eda_module.convert_column: returns (converted values, mask of rows that can't be converted)
     if to in ("Integer", "Float"):
         num = pd.to_numeric(s, errors='coerce')
@@ -109,7 +116,7 @@ def _convert_rows(s, to):
     raise StepProblem(f"Unknown conversion: {to}")
 
 
-def apply_step(rows, step, problems):
+def apply_step(rows: pd.DataFrame, step: RecipeStep, problems: dict[int, str]) -> pd.DataFrame:
     # Apply one recorded step to new rows, with the values learned from the training data.
     # Rows that can't be prepared are removed and their reason is stored in `problems` (row index -> message).
     op = step["op"]
@@ -178,10 +185,11 @@ def apply_step(rows, step, problems):
     raise StepProblem(f"Unknown step: {op}")
 
 
-def prepare_rows(rows, recipe, model_columns):
+def prepare_rows(rows: pd.DataFrame, recipe: list[RecipeStep], model_columns: list[str]
+                 ) -> tuple[pd.DataFrame | None, dict[int, str], str | None]:
     # Replay every recorded step in order on many rows at once.
     # Returns (features for the rows that could be prepared, {row index: problem}, problem for all rows or None)
-    problems = {}
+    problems: dict[int, str] = {}
     try:
         for step in recipe:
             rows = apply_step(rows, step, problems)
@@ -195,7 +203,8 @@ def prepare_rows(rows, recipe, model_columns):
         return None, problems, str(e)
 
 
-def prepare_row(row, recipe, model_columns):
+def prepare_row(row: pd.DataFrame, recipe: list[RecipeStep], model_columns: list[str]) -> tuple[pd.DataFrame | None, str | None]:
+    # row: a DataFrame holding one row
     # One row: returns (features for the model, problem message or None)
     prepared, problems, problem = prepare_rows(row, recipe, model_columns)
     if problem or problems:

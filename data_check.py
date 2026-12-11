@@ -1,27 +1,36 @@
-# data_check.py
-# Plain-language warnings about the data that commonly hurt models: identifier columns, constant columns,
-# text with too many different values, mostly-empty columns, duplicate rows, features almost identical to
-# the target, and imbalanced classes. Only cheap pandas statistics are used, on a sample of large data.
+"""
+data_check.py
+Plain-language warnings about the data that commonly hurt models: identifier columns, constant columns,
+text with too many different values, mostly-empty columns, duplicate rows, features almost identical to
+the target, and imbalanced classes. Only cheap pandas statistics are used, on a sample of large data.
+"""
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 from utils import short_list
+from typing import NamedTuple
 
 SAMPLE_ROWS = 100_000      # large data is checked on a random sample
 NEAR_LEAK = 0.95           # |correlation| with the target at or above this is suspicious
 MINORITY_SHARE = 0.20      # a class with less than this share of the rows is a minority class
 
 
-def _sample(df):
+class DataIssue(NamedTuple):
+    # One warning from the Data Check. It still unpacks like a tuple: title, cols, advice = issue
+    title: str            # e.g. "Identifier columns"
+    columns: list[str]    # the column names concerned; [] for issues about rows, such as duplicate rows
+    advice: str           # what to do about it, in plain words (Markdown)
+
+
+def _sample(df: pd.DataFrame) -> pd.DataFrame:
     return df.sample(SAMPLE_ROWS, random_state=42) if len(df) > SAMPLE_ROWS else df
 
 
-def find_data_issues(df):
-    # Returns a list of (title, columns, advice)
+def find_data_issues(df: pd.DataFrame) -> list[DataIssue]:
     s = _sample(df)
     n = len(s)
-    issues = []
+    issues: list[DataIssue] = []
     if n == 0:
         return issues
     nunique = s.nunique(dropna=True)
@@ -37,32 +46,32 @@ def find_data_issues(df):
         if c in text or is_counter or name == "id" or name.endswith(" id") or name.startswith("id "):
             ids.append(c)
     if ids:
-        issues.append(("Identifier columns", ids, "Every value is different, like a row number, name or ID. Models can't learn from "
+        issues.append(DataIssue("Identifier columns", ids, "Every value is different, like a row number, name or ID. Models can't learn from "
                        "these and may memorise them instead: delete them in **Delete Columns**."))
 
     constant = [c for c in s.columns if nunique[c] <= 1]
     if constant:
-        issues.append(("Constant columns", constant, "Only one value, so they carry no information: delete them in **Delete Columns**."))
+        issues.append(DataIssue("Constant columns", constant, "Only one value, so they carry no information: delete them in **Delete Columns**."))
 
     many = [c for c in text if c not in ids and nunique[c] > 50 and nunique[c] / n > 0.5]
     if many:
-        issues.append(("Text with many different values", many, "Too many categories to encode usefully (one-hot encoding "
+        issues.append(DataIssue("Text with many different values", many, "Too many categories to encode usefully (one-hot encoding "
                        "would create a column for each): delete them, or extract something simpler from them first."))
 
     missing = s.isna().mean()
     mostly_empty = [c for c in s.columns if missing[c] > 0.5]
     if mostly_empty:
-        issues.append(("Mostly empty columns", mostly_empty, "More than half of the values are missing: filling them would "
+        issues.append(DataIssue("Mostly empty columns", mostly_empty, "More than half of the values are missing: filling them would "
                        "mostly invent data, so consider dropping these columns in **Missing Values**."))
 
     dup = int(df.duplicated().sum()) if len(df) <= SAMPLE_ROWS else int(s.duplicated().sum())
     if dup:
-        issues.append(("Duplicate rows", [], f"{dup:,} rows{' in the sample' if len(df) > SAMPLE_ROWS else ''} are exact copies of another row: "
+        issues.append(DataIssue("Duplicate rows", [], f"{dup:,} rows{' in the sample' if len(df) > SAMPLE_ROWS else ''} are exact copies of another row: "
                        "check them in **Show Duplicate Rows**."))
     return issues
 
 
-def show_data_check(df):
+def show_data_check(df: pd.DataFrame) -> None:
     # Recomputed only when the data changes (every change records a step), not on every click
     key = (tuple(step["label"] for step in st.session_state.get('recipe') or []), df.shape)
     issues = _cached_issues_for(df, key)
@@ -76,7 +85,8 @@ def show_data_check(df):
             st.warning(f"**{title}**{': ' + short_list([str(c) for c in cols]) if cols else ''}. {advice}")
 
 
-def _cached_issues_for(df, key):
+def _cached_issues_for(df: pd.DataFrame, key: tuple) -> list[DataIssue]:
+    # key: (labels of the recipe steps so far, shape of the data); a new key means the data changed
     # Keep the last result in the session (cheaper than hashing the whole DataFrame for st.cache_data)
     saved = st.session_state.get('data_check')
     if saved is None or saved[0] != key:
@@ -85,7 +95,8 @@ def _cached_issues_for(df, key):
     return saved[1]
 
 
-def near_leaks(df, target):
+def near_leaks(df: pd.DataFrame, target: str) -> list[str]:
+    # Returns the names of the suspicious feature columns
     # Numeric features almost (but not exactly) identical to the target: often built from it or recorded after it.
     # Features exactly identical (100%) are removed at split time (data_splitting.py). Cached until the data or target changes.
     key = (target, tuple(step["label"] for step in st.session_state.get('recipe') or []), df.shape)
@@ -103,7 +114,8 @@ def near_leaks(df, target):
     return leaks
 
 
-def class_balance(y):
+def class_balance(y: pd.Series) -> tuple[list[object], float | None]:
+    # The class labels can be text, numbers or True/False, hence list[object]
     # (minority classes, their share) when some class has less than MINORITY_SHARE of the rows, else ([], None)
     shares = pd.Series(y).value_counts(normalize=True)
     if len(shares) < 2:

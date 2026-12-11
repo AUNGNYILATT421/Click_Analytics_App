@@ -1,13 +1,14 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
+from typing import Literal
 import plotly.express as px
-from sklearn.impute import SimpleImputer
 from utils import new_line
 from progress_bar import progress_bar
 from recipe import record_step
 
-def fill_mean_median(df, features, stat):
+def fill_mean_median(df: pd.DataFrame, features: list[str], stat: Literal["mean", "median"]) -> tuple[list[str], list[str]]:
+    # Returns (numeric columns filled with the mean/median, text columns filled with the mode)
     # Fill numeric features with the mean/median and non-numeric ones with the mode, in place
     features = list(dict.fromkeys(features))  # drop duplicates, keep order
     num_cols = [c for c in features if pd.api.types.is_numeric_dtype(df[c])]
@@ -27,13 +28,14 @@ def fill_mean_median(df, features, stat):
 
     return num_cols, cat_cols
 
-def blank_mask(s):
+def blank_mask(s: pd.Series) -> pd.Series:
+    # Returns a True/False Series with the same rows as s
     # True for text values that are empty or contain only spaces
     if not (pd.api.types.is_object_dtype(s.dtype) or pd.api.types.is_string_dtype(s.dtype)):
         return pd.Series(False, index=s.index)
     return s.apply(lambda v: isinstance(v, str) and v.strip() == "")
 
-def format_row_ranges(rows):
+def format_row_ranges(rows: list[int]) -> str:
     # [5, 17, 18, 19, 42] -> "5, 17-19, 42" (the format Delete Rows accepts)
     parts, start = [], None
     for i, r in enumerate(rows):
@@ -44,7 +46,7 @@ def format_row_ranges(rows):
             start = None
     return ", ".join(parts)
 
-def handle_missing_values(df):
+def handle_missing_values(df: pd.DataFrame) -> None:
     # Missing Values
     new_line()
     st.markdown("### Missing Values", unsafe_allow_html=True)

@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -11,14 +12,15 @@ from progress_bar import progress_bar
 from recipe import record_step
 from missing_values_handler import format_row_ranges
 
-def count_values(n, singular, plural):
+def count_values(n: int, singular: str, plural: str) -> str:
     return f"{n} value isn't {singular}" if n == 1 else f"{n} values aren't {plural}"
 
-def examples(values, n=3):
+def examples(values: pd.Series, n: int = 3) -> str:
     shown = ", ".join(f"`{v}`" for v in pd.unique(values)[:n])
     return f" (e.g. {shown})"
 
-def convert_column(s, new_type):
+def convert_column(s: pd.Series, new_type: Literal["Integer", "Float", "Text", "Boolean", "Datetime"]
+                   ) -> tuple[pd.Series | None, str | None]:
     # Return (converted Series, None), or (None, reason) when some values can't be converted
     if new_type in ("Integer", "Float"):
         num = pd.to_numeric(s, errors='coerce')
@@ -56,7 +58,7 @@ def convert_column(s, new_type):
             return None, f"{count_values(int(bad.sum()), 'a date', 'dates')}{examples(s[bad])}"
         return dates, None
 
-def parse_row_indices(text, index):
+def parse_row_indices(text: str, index: pd.Index) -> tuple[list[int] | None, str | None]:
     # Turn "3, 7, 10-15" into a list of row indices; return (indices, None) or (None, reason)
     rows = []
     for part in text.replace(" ", "").split(","):
@@ -82,7 +84,7 @@ def parse_row_indices(text, index):
         return None, "You can't delete every row"
     return rows, None
 
-def show_eda(df):
+def show_eda(df: pd.DataFrame) -> None:
     # Assuming necessary imports are available like numpy, pandas, seaborn, matplotlib, etc.
     st.markdown("### Exploratory Data Analysis", unsafe_allow_html=True)
     st.write("")  # To add a new line or space, if needed

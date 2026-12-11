@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
+from streamlit.testing.v1.element_tree import Button, Checkbox
+from schemas import ProblemType
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -21,8 +23,11 @@ logging.disable(logging.CRITICAL)
 # The app opens ./assets/logo.png, so the tests run from its folder
 os.chdir(ROOT)
 
+# The shared trained app (fixture trained_titanic): the app after preparing, splitting and training, and the raw data
+TrainedApp = tuple[AppTest, pd.DataFrame]
 
-def titanic_like(n=600, seed=0):
+
+def titanic_like(n: int = 600, seed: int = 0) -> pd.DataFrame:
     # Synthetic passenger data with the same kinds of problems as Titanic: IDs, names, text categories, missing values
     rng = np.random.default_rng(seed)
     sex = rng.choice(["male", "female"], n)
@@ -40,7 +45,8 @@ def titanic_like(n=600, seed=0):
                          "Cabin": cabin, "Embarked": embarked})
 
 
-def new_app(df=None, timeout=600):
+def new_app(df: pd.DataFrame | None = None, timeout: float = 600) -> AppTest:
+    # timeout: seconds one run of the app may take
     at = AppTest.from_file(APP, default_timeout=timeout)
     if df is not None:
         at.session_state["df"] = df.copy()
@@ -48,33 +54,36 @@ def new_app(df=None, timeout=600):
     return at
 
 
-def checkbox(at, label):
+def checkbox(at: AppTest, label: str) -> Checkbox:
     return [c for c in at.checkbox if c.label == label][0]
 
 
-def button(at, label):
+def button(at: AppTest, label: str) -> Button:
     return [b for b in at.button if b.label == label][0]
 
 
-def errors(at):
+def errors(at: AppTest) -> list[str]:
+    # The messages of any exceptions the app showed
     return [e.value for e in at.exception]
 
 
-def delete_columns(at, cols):
+def delete_columns(at: AppTest, cols: list[str]) -> None:
     checkbox(at, "Delete Columns").check().run()
     [m for m in at.multiselect if m.label == "Select Columns to Delete"][0].set_value(cols).run()
     [b for b in at.button if b.label == "Delete" and b.key != "delete_rows_apply"][0].click().run()
     checkbox(at, "Delete Columns").uncheck().run()
 
 
-def split(at, target, sets="Train and Test"):
+def split(at: AppTest, target: str, sets: str = "Train and Test") -> None:
     at.selectbox(key="target").select(target).run()
     at.selectbox(key="sets").select(sets).run()
     button(at, "Split Data").click().run()
     at.run()
 
 
-def train(at, problem_type, budget=10, impute=None, models=None, balance=False):
+def train(at: AppTest, problem_type: ProblemType, budget: int = 10, impute: str | None = None,
+          models: list[str] | None = None, balance: bool = False) -> None:
+    # budget: FLAML time budget in seconds; impute: a Fill Missing Values choice; models: model names as shown in the app
     at.selectbox(key="problem_type").select(problem_type).run()
     at.slider(key="automl_time_budget").set_value(budget).run()
     if impute:
@@ -89,7 +98,7 @@ def train(at, problem_type, budget=10, impute=None, models=None, balance=False):
     at.run()
 
 
-def prepare_titanic(at):
+def prepare_titanic(at: AppTest) -> None:
     # Nine kinds of recorded steps, applied through the user interface
     delete_columns(at, ["PassengerId", "Name"])
     for cols, strategy in ((["Age", "Embarked"], "Fill with Median"), (["Cabin"], "Drop Columns")):
@@ -125,7 +134,7 @@ def prepare_titanic(at):
 
 
 @pytest.fixture(scope="session")
-def trained_titanic():
+def trained_titanic() -> TrainedApp:
     # One prepared and trained classification app, shared by several tests (training once keeps the suite fast)
     raw = titanic_like()
     at = new_app(raw)

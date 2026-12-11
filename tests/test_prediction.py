@@ -7,19 +7,22 @@ import numpy as np
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from conftest import ROOT, errors, new_app, split, train, delete_columns
+from pathlib import Path
+from conftest import ROOT, TrainedApp, errors, new_app, split, train, delete_columns
+from schemas import InputSchema, RecipeStep, TrainedModel
 from recipe import required_inputs, prepare_row, prepare_rows
 from prediction import build_row, build_rows, predict_table, explain_row, typical_values
 
 
-def parts(at):
+def parts(at: AppTest) -> tuple[TrainedModel, pd.DataFrame, list[RecipeStep], InputSchema, list[str], list[str]]:
+    # (model, X_test, recipe, input schema, model columns, original columns a new row needs)
     ss = at.session_state
     cols = list(ss["X_test"].columns)
     needed = [c for c in required_inputs(ss["recipe"], list(ss["input_schema"]), [str(c) for c in cols]) if c != "Survived"]
     return ss["trained_model"], ss["X_test"], ss["recipe"], ss["input_schema"], cols, needed
 
 
-def test_new_rows_are_prepared_exactly_like_the_training_data(trained_titanic):
+def test_new_rows_are_prepared_exactly_like_the_training_data(trained_titanic: TrainedApp) -> None:
     at, raw = trained_titanic
     model, X_test, recipe, schema, cols, needed = parts(at)
     complete = [i for i in X_test.index if not raw.loc[i, needed].isna().any()]
@@ -33,7 +36,7 @@ def test_new_rows_are_prepared_exactly_like_the_training_data(trained_titanic):
         assert np.array_equal(one.astype(float).values, prepared.loc[[i]].astype(float).values)
 
 
-def test_file_rows_that_cant_be_predicted_get_a_reason(trained_titanic):
+def test_file_rows_that_cant_be_predicted_get_a_reason(trained_titanic: TrainedApp) -> None:
     at, raw = trained_titanic
     model, X_test, recipe, schema, cols, needed = parts(at)
     good = raw.loc[X_test.index[0], needed].to_dict()
@@ -50,12 +53,12 @@ def test_file_rows_that_cant_be_predicted_get_a_reason(trained_titanic):
     assert list(result.columns[:4]) == ["Prediction", "Probability 0", "Probability 1", "Problem"]
 
 
-def test_downloaded_model_predicts_raw_data_outside_the_app(trained_titanic, tmp_path):
+def test_downloaded_model_predicts_raw_data_outside_the_app(trained_titanic: TrainedApp, tmp_path: Path) -> None:
     at, raw = trained_titanic
     model, X_test, recipe, schema, cols, needed = parts(at)
     bundle = tmp_path / "model.pkl"
 
-    def make_bundle():
+    def make_bundle() -> None:
         import os
         import streamlit as st
         from model_building import model_bundle, model_bytes
@@ -75,7 +78,7 @@ def test_downloaded_model_predicts_raw_data_outside_the_app(trained_titanic, tmp
     assert (pd.read_csv(tmp_path / "out.csv")["Prediction"].values == model.predict(X_test.loc[complete])).all()
 
 
-def test_why_this_prediction(trained_titanic):
+def test_why_this_prediction(trained_titanic: TrainedApp) -> None:
     at, raw = trained_titanic
     model, X_test, recipe, schema, cols, needed = parts(at)
     X_train = at.session_state["X_train"]
@@ -91,7 +94,7 @@ def test_why_this_prediction(trained_titanic):
     assert np.allclose(flat["effect"], 0)
 
 
-def test_prediction_form_and_explanation_in_the_app(trained_titanic):
+def test_prediction_form_and_explanation_in_the_app(trained_titanic: TrainedApp) -> None:
     at, raw = trained_titanic
     model, X_test, recipe, schema, cols, needed = parts(at)
     values = raw.loc[X_test.index[0], needed].to_dict()
@@ -107,7 +110,7 @@ def test_prediction_form_and_explanation_in_the_app(trained_titanic):
     assert any(m.value == "#### Why this prediction?" for m in at.markdown)
 
 
-def test_numbers_stored_as_text_are_entered_as_numbers():
+def test_numbers_stored_as_text_are_entered_as_numbers() -> None:
     # Telco-style data: TotalCharges is text in the file (blank for new customers), converted to Float in the app
     rng = np.random.default_rng(0)
     n = 800

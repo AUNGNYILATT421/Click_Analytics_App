@@ -1,9 +1,13 @@
-# prediction.py
-# Predict the target for one new row: the user enters the original column values, the recorded steps
-# (recipe.py) prepare the row exactly like the training data, and the trained model predicts.
+"""
+prediction.py
+Predict the target for one new row: the user enters the original column values, the recorded steps
+(recipe.py) prepare the row exactly like the training data, and the trained model predicts.
+"""
 
 import pandas as pd
 import streamlit as st
+from collections.abc import Callable, Sequence
+from schemas import InputSchema, ProblemType, RecipeStep, TrainedModel
 from utils import new_line, short_list
 from data_loading import load_data
 from recipe import required_inputs, prepare_row, prepare_rows, feature_sources, target_steps, input_kind
@@ -12,7 +16,8 @@ from recipe import required_inputs, prepare_row, prepare_rows, feature_sources, 
 MAX_BATCH_ROWS = 100_000
 
 
-def build_row(values, schema):
+def build_row(values: dict[str, object], schema: InputSchema) -> pd.DataFrame:
+    # values: column -> the value typed in the prediction form; returns a DataFrame with one row
     # One-row DataFrame with the same column types as the data had when it was loaded
     data = {}
     for col, value in values.items():
@@ -31,11 +36,13 @@ def build_row(values, schema):
     return pd.DataFrame(data)
 
 
-def build_rows(df, needed, schema, recipe=()):
+def build_rows(df: pd.DataFrame, needed: list[str], schema: InputSchema,
+               recipe: Sequence[RecipeStep] = ()) -> tuple[pd.DataFrame, dict[int, str]]:
     # Many rows from an uploaded file, with the column types the data had when it was loaded.
     # Returns (rows that can be prepared, {row index: problem})
-    problems, data = {}, {}
-    def flag(mask, message):
+    problems: dict[int, str] = {}
+    data: dict[str, pd.Series] = {}
+    def flag(mask: pd.Series, message: Callable[[int], str]) -> None:
         for i in df.index[mask]:
             problems.setdefault(i, message(i))
     for col in needed:
@@ -70,7 +77,7 @@ def build_rows(df, needed, schema, recipe=()):
     return rows.drop(index=list(problems)), problems
 
 
-def predict_frame(model, prepared, problem_type):
+def predict_frame(model: TrainedModel, prepared: pd.DataFrame, problem_type: ProblemType | None) -> pd.DataFrame:
     # Predictions (and class probabilities) for prepared rows, as columns to add to the user's file
     out = pd.DataFrame({"Prediction": model.predict(prepared)}, index=prepared.index)
     if problem_type == "Classification" and hasattr(model, "predict_proba"):
@@ -80,7 +87,7 @@ def predict_frame(model, prepared, problem_type):
     return out
 
 
-def show_prediction():
+def show_prediction() -> None:
     model = st.session_state.get('trained_model')
     X_train = st.session_state.get('X_train')
     schema = st.session_state.get('input_schema')
@@ -161,7 +168,8 @@ def show_prediction():
                        + (" (row cleaning steps such as deleting rows apply to the training data only)." if any(s["op"] == "rows" for s in recipe) else "."))
 
 
-def predict_table(df, model, needed, schema, recipe, model_columns, problem_type):
+def predict_table(df: pd.DataFrame, model: TrainedModel, needed: list[str], schema: InputSchema, recipe: list[RecipeStep],
+                  model_columns: list[str], problem_type: ProblemType | None) -> tuple[pd.DataFrame | None, str | None]:
     # The user's rows plus Prediction (and probability) columns, and a Problem column for rows that can't be predicted.
     # Returns (result, problem for all rows or None). Also used outside the app by predict_with_bundle.py.
     rows, problems = build_rows(df, needed, schema, recipe)
@@ -176,7 +184,9 @@ def predict_table(df, model, needed, schema, recipe, model_columns, problem_type
     return pd.concat([out, df.drop(columns=[c for c in out.columns if c in df.columns])], axis=1), None
 
 
-def predict_file(model, needed, schema, recipe, model_columns, target, from_target):
+def predict_file(model: TrainedModel, needed: list[str], schema: InputSchema, recipe: list[RecipeStep],
+                 model_columns: list[str], target: str, from_target: list[str]) -> None:
+    # from_target: model features built from the target itself (rows needing them can't be predicted)
     # Predict every row of an uploaded file; rows that can't be predicted get a reason instead of stopping the whole file
     st.write(f"Upload a CSV or Excel file of new rows. It needs the {len(needed)} columns the model uses ({short_list(needed, limit=8)}); other columns are kept but not used. "
              f"Every row is prepared with the same steps as the training data, then the model predicts **`{target}`**. "
@@ -233,9 +243,10 @@ def predict_file(model, needed, schema, recipe, model_columns, target, from_targ
                              use_container_width=True, key="predict_file_download")
 
 
-def typical_values(X_train):
+def typical_values(X_train: pd.DataFrame) -> dict[str, object]:
+    # feature -> its typical value (a number, True/False or a category code)
     # A typical training value per model feature: the most common value for yes/no and category codes, else the median
-    typical = {}
+    typical: dict[str, object] = {}
     for c in X_train.columns:
         s = X_train[c]
         few_whole_numbers = pd.api.types.is_numeric_dtype(s) and s.nunique() <= 20 and bool((s.dropna() % 1 == 0).all())
@@ -246,7 +257,9 @@ def typical_values(X_train):
     return typical
 
 
-def explain_row(model, prepared, X_train, recipe, schema, needed, problem_type, prediction):
+def explain_row(model: TrainedModel, prepared: pd.DataFrame, X_train: pd.DataFrame, recipe: list[RecipeStep], schema: InputSchema,
+                needed: list[str], problem_type: ProblemType | None, prediction: object) -> pd.DataFrame | None:
+    # prediction: the predicted class label or number. Returns columns "input" and "effect", or None if nothing to explain
     # For each input the user entered: how much the prediction changes when that input (and every feature built from it)
     # is replaced by a typical training value. One small batch prediction: one row per input.
     sources = feature_sources(recipe, list(schema))
@@ -273,7 +286,8 @@ def explain_row(model, prepared, X_train, recipe, schema, needed, problem_type, 
     return pd.DataFrame({"input": names, "effect": base - values}).sort_values("effect", key=abs, ascending=False)
 
 
-def show_explanation(model, prepared, X_train, recipe, schema, needed, prediction):
+def show_explanation(model: TrainedModel, prepared: pd.DataFrame, X_train: pd.DataFrame, recipe: list[RecipeStep],
+                     schema: InputSchema, needed: list[str], prediction: object) -> None:
     import matplotlib.pyplot as plt
     problem_type = st.session_state.get('problem_type')
     effects = explain_row(model, prepared, X_train, recipe, schema, needed, problem_type, prediction)

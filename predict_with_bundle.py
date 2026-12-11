@@ -1,11 +1,13 @@
-# predict_with_bundle.py
-# Predict raw new data outside the app with a model downloaded from Click Analytics ("Download Model").
-# The file contains the model and the recorded preparation steps, so new rows are prepared exactly like the training data.
-#
-#   python predict_with_bundle.py model.pkl new_data.csv predictions.csv
-#
-# Run it from this app's folder with the packages in requirements.txt installed.
-# Only load model files you created yourself: loading a .pkl file can run code stored in it.
+"""
+predict_with_bundle.py
+Predict raw new data outside the app with a model downloaded from Click Analytics ("Download Model").
+The file contains the model and the recorded preparation steps, so new rows are prepared exactly like the training data.
+
+  python predict_with_bundle.py model.pkl new_data.csv predictions.csv
+
+Run it from this app's folder with the packages in requirements.txt installed.
+Only load model files you created yourself: loading a .pkl file can run code stored in it.
+"""
 
 import sys
 import joblib
@@ -13,7 +15,7 @@ from data_loading import load_data
 from prediction import predict_table
 
 
-def main(model_path, data_path, out_path):
+def main(model_path: str, data_path: str, out_path: str) -> None:
     bundle = joblib.load(model_path)
     if not isinstance(bundle, dict) or bundle.get("format") != "click-analytics-model":
         sys.exit("This file isn't a Click Analytics model download.")

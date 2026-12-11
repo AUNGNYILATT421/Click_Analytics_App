@@ -3,18 +3,9 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-import matplotlib.pyplot as plt
-import seaborn as sns
-import plotly.express as px
-import time
-from PIL import Image
-# from wordcloud import WordCloud
-from utils import new_line
 from recipe import record_step
-from config import set_page_config
-from session_state import initial_state
 
-def extract_feature(df):
+def extract_feature(df: pd.DataFrame) -> pd.DataFrame:
     st.markdown("#### Feature Extraction", unsafe_allow_html=True)
     
     col1, col2, col3 = st.columns(3)
@@ -50,7 +41,7 @@ def extract_feature(df):
     
     return df
 
-def transform_feature(df):
+def transform_feature(df: pd.DataFrame) -> pd.DataFrame:
     st.markdown("#### Feature Transformation", unsafe_allow_html=True)
     
     col1, col2, col3 = st.columns(3)
@@ -80,7 +71,7 @@ def transform_feature(df):
     
     return df
 
-def select_feature(df):
+def select_feature(df: pd.DataFrame) -> pd.DataFrame:
     st.markdown("#### Feature Selection", unsafe_allow_html=True)
     
     feat_sel = st.multiselect("Select Feature/s", df.columns.tolist(), key='feat_sel', help="Select the Features you want to keep in the dataset")
@@ -95,7 +86,7 @@ def select_feature(df):
     
     return df
 
-def show_dataframe(df):
+def show_dataframe(df: pd.DataFrame) -> None:
     col1, col2, col3 = st.columns([0.15,1,0.15])
     col2.divider()
     col1, col2, col3 = st.columns([0.9, 0.6, 1])

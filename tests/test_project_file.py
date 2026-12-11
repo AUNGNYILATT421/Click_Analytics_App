@@ -11,10 +11,14 @@ from conftest import new_app, prepare_titanic, titanic_like
 from project_file import ProjectError, load_project, project_bytes
 from recipe import prepare_rows
 from prediction import build_rows
+from schemas import InputSchema, RecipeStep
+
+# The prepared project (fixture prepared): raw data, prepared data, input schema, recipe
+PreparedProject = tuple[pd.DataFrame, pd.DataFrame, InputSchema, list[RecipeStep]]
 
 
 @pytest.fixture(scope="module")
-def prepared():
+def prepared() -> PreparedProject:
     raw = titanic_like()
     at = new_app(raw)
     prepare_titanic(at)
@@ -22,7 +26,7 @@ def prepared():
     return raw, ss["df"], ss["input_schema"], ss["recipe"]
 
 
-def test_project_round_trip(prepared):
+def test_project_round_trip(prepared: PreparedProject) -> None:
     raw, df, schema, recipe = prepared
     df2, schema2, recipe2 = load_project(io.BytesIO(project_bytes(df, schema, recipe)))
     pd.testing.assert_frame_equal(df2, df)
@@ -37,7 +41,7 @@ def test_project_round_trip(prepared):
     assert np.array_equal(a.astype(float).values, b.astype(float).values)
 
 
-def test_opened_project_continues_in_the_app(prepared):
+def test_opened_project_continues_in_the_app(prepared: PreparedProject) -> None:
     raw, df, schema, recipe = prepared
     df2, schema2, recipe2 = load_project(io.BytesIO(project_bytes(df, schema, recipe)))
     at = new_app()
@@ -46,7 +50,8 @@ def test_opened_project_continues_in_the_app(prepared):
     assert not at.exception and len(at.session_state["recipe"]) == len(recipe)
 
 
-def make_zip(files):
+def make_zip(files: dict[str, bytes | str]) -> io.BytesIO:
+    # files: name inside the zip -> its contents
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         for name, data in files.items():
@@ -55,7 +60,7 @@ def make_zip(files):
     return out
 
 
-def test_bad_files_are_refused(prepared):
+def test_bad_files_are_refused(prepared: PreparedProject) -> None:
     raw, df, schema, recipe = prepared
     good = zipfile.ZipFile(io.BytesIO(project_bytes(df, schema, recipe)))
     meta, data = json.loads(good.read("project.json")), good.read("data.parquet")

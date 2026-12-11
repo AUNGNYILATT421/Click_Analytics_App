@@ -51,15 +51,15 @@ uploading_way = st.session_state.uploading_way
 col1, col2, col3 = st.columns(3,gap='large')
 
 # Upload
-def upload_click(): st.session_state.uploading_way = "upload"
+def upload_click() -> None: st.session_state.uploading_way = "upload"
 col1.button("Upload File", key="upload_file", use_container_width=True, on_click=upload_click)
         
 # Sample data
-def sample_click(): st.session_state.uploading_way = "sample"
+def sample_click() -> None: st.session_state.uploading_way = "sample"
 col2.button("Sample Data", key="sample_data", use_container_width=True, on_click=sample_click)
 
 # URL
-def url_click(): st.session_state.uploading_way = "url"
+def url_click() -> None: st.session_state.uploading_way = "url"
 col3.button("Write URL", key="write_url", use_container_width=True, on_click=url_click)
 
 

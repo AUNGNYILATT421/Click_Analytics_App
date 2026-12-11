@@ -1,29 +1,36 @@
-# project_file.py
-# Save and open a project: the current data, the column information as loaded, and the recorded preparation
-# steps, so work can be continued later (Streamlit sessions are lost when the page is refreshed).
-#
-# The file is a zip of plain data - the data as Parquet and the steps as JSON - read back with a whitelist.
-# Nothing in it can run code, unlike a pickle file, so opening a project from anyone is safe. The trained model
-# isn't included (a model can only be stored as a pickle): split and train again after opening.
+"""
+project_file.py
+Save and open a project: the current data, the column information as loaded, and the recorded preparation
+steps, so work can be continued later (Streamlit sessions are lost when the page is refreshed).
+
+The file is a zip of plain data - the data as Parquet and the steps as JSON - read back with a whitelist.
+Nothing in it can run code, unlike a pickle file, so opening a project from anyone is safe. The trained model
+isn't included (a model can only be stored as a pickle): split and train again after opening.
+"""
 
 import io
 import json
 import zipfile
 import numpy as np
 import pandas as pd
+from typing import BinaryIO
+from schemas import InputSchema, RecipeStep
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
 FORMAT = "click-analytics-project"
 VERSION = 1
 MAX_PROJECT_BYTES = 200 * 1024**2     # same limit as uploaded files
-SCALERS = {"StandardScaler": StandardScaler, "MinMaxScaler": MinMaxScaler, "RobustScaler": RobustScaler}
+# Any value JSON can hold. The definition refers to itself: a list or dict can contain more JSON values.
+type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
+
+SCALERS: dict[str, type] = {"StandardScaler": StandardScaler, "MinMaxScaler": MinMaxScaler, "RobustScaler": RobustScaler}
 
 
 class ProjectError(Exception):
     pass
 
 
-def _encode(v):
+def _encode(v: object) -> JsonValue:
     # JSON-safe, typed encoding of the values found in the recorded steps and the column information
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
@@ -52,7 +59,8 @@ def _encode(v):
         raise ProjectError(f"a value of type {type(v).__name__} can't be saved")
 
 
-def _decode(v):
+def _decode(v: JsonValue) -> object:
+    # The reverse of _encode; only the tags listed below are accepted (the whitelist)
     if not isinstance(v, dict):
         if isinstance(v, list):
             raise ProjectError("unexpected list")
@@ -86,7 +94,8 @@ def _decode(v):
     raise ProjectError(f"unknown value {tag}")
 
 
-def project_bytes(df, input_schema, recipe):
+def project_bytes(df: pd.DataFrame, input_schema: InputSchema, recipe: list[RecipeStep]) -> bytes:
+    # Returns the .zip file's contents
     meta = {"format": FORMAT, "version": VERSION, "rows": len(df), "columns": len(df.columns),
             "input_schema": _encode(input_schema), "recipe": _encode(recipe)}
     data = io.BytesIO()
@@ -103,7 +112,8 @@ def project_bytes(df, input_schema, recipe):
     return out.getvalue()
 
 
-def load_project(file):
+def load_project(file: str | BinaryIO) -> tuple[pd.DataFrame, InputSchema, list[RecipeStep]]:
+    # file: a path, or a file uploaded in the app
     # Returns (df, input_schema, recipe); raises ProjectError with a plain-language reason
     try:
         z = zipfile.ZipFile(file)

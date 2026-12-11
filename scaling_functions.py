@@ -1,13 +1,11 @@
-import time
-import streamlit as st
 import numpy as np
 import pandas as pd
-from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler
+from types import ModuleType
 from utils import new_line, short_list
 from progress_bar import progress_bar
 from recipe import record_step
 
-def recommend_scaling(s):
+def recommend_scaling(s: pd.Series) -> tuple[str, str]:
     # Rule of thumb from the column's values: (recommended scaling, reason)
     s = s.dropna()
     if s.nunique() <= 2:
@@ -21,7 +19,8 @@ def recommend_scaling(s):
         return "Standard Scaling", "roughly symmetric values with few outliers"
     return "MinMax Scaling", "skewed values with few outliers; MinMax maps them to 0–1 and keeps their shape"
 
-def scaling_recommendations(df, features):
+def scaling_recommendations(df: pd.DataFrame, features: list[str]) -> pd.DataFrame:
+    # One row per feature: its range, outlier share, skewness, and the recommended scaling with the reason
     rows = []
     for feat in features:
         s = df[feat].dropna()
@@ -35,7 +34,7 @@ def scaling_recommendations(df, features):
                      "Recommended": method, "Why": reason})
     return pd.DataFrame(rows)
 
-def overall_scaling_recommendation(df, features):
+def overall_scaling_recommendation(df: pd.DataFrame, features: list[str]) -> str:
     # One scaling method that suits all the selected features best (binary features don't need scaling)
     non_binary = [f for f in features if df[f].dropna().nunique() > 2]
     binary = [f for f in features if f not in non_binary]
@@ -56,7 +55,8 @@ def overall_scaling_recommendation(df, features):
                  f" {short_list(binary)} only have two values and don't need scaling; you can leave them out.")
     return text
 
-def display_scaling_options(st, df):
+def display_scaling_options(st: ModuleType, df: pd.DataFrame) -> None:
+    # st: the streamlit module itself, passed in by app.py
         # Scaling Methods
         scaling_methods = st.checkbox("Explain Scaling Methods", value=False, key='scaling_methods')
         if scaling_methods:

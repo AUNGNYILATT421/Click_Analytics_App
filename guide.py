@@ -4,9 +4,17 @@
 
 import pandas as pd
 import streamlit as st
+from typing import NamedTuple
 
 
-def _no_missing(df):
+class GuideStep(NamedTuple):
+    # One line of the Workflow Guide
+    name: str             # e.g. "Split the data"
+    where: str            # the section(s) of the page where it is done
+    done: bool | None     # True = done, False = still to do, None = optional step
+
+
+def _no_missing(df: pd.DataFrame) -> bool:
     # Cached until the data changes (every change records a step), so wide data isn't scanned on every click
     key = (tuple(step["label"] for step in st.session_state.get('recipe') or []), df.shape)
     saved = st.session_state.get('guide_no_missing')
@@ -16,27 +24,26 @@ def _no_missing(df):
     return saved[1]
 
 
-def guide_steps():
-    # [(step, where to find it, done: True / False / None for optional)]
+def guide_steps() -> list[GuideStep]:
     ss = st.session_state
     df = ss.get('df')
     loaded = df is not None
     trained = bool(ss.get('trained_model_bool')) and ss.get('trained_model') is not None
     metrics = ss.get('metrics_df')
     return [
-        ("Load data", "Getting Started", loaded),
-        ("Check and explore", "Data Check, Exploratory Data Analysis", None),
-        ("Handle missing values", "Missing Values", loaded and _no_missing(df)),
-        ("Prepare features", "Encoding, Scaling, Transformation, Feature Engineering",
-         loaded and all(pd.api.types.is_numeric_dtype(t) or pd.api.types.is_bool_dtype(t) for t in df.dtypes)),
-        ("Split the data", "Data Splitting", ss.get('X_train') is not None),
-        ("Train a model", "Building the Model", trained),
-        ("Evaluate it", "Evaluation", trained and metrics is not None and not metrics.empty),
-        ("Predict new data", "Prediction", None),
+        GuideStep("Load data", "Getting Started", loaded),
+        GuideStep("Check and explore", "Data Check, Exploratory Data Analysis", None),
+        GuideStep("Handle missing values", "Missing Values", loaded and _no_missing(df)),
+        GuideStep("Prepare features", "Encoding, Scaling, Transformation, Feature Engineering",
+                  loaded and all(pd.api.types.is_numeric_dtype(t) or pd.api.types.is_bool_dtype(t) for t in df.dtypes)),
+        GuideStep("Split the data", "Data Splitting", ss.get('X_train') is not None),
+        GuideStep("Train a model", "Building the Model", trained),
+        GuideStep("Evaluate it", "Evaluation", trained and metrics is not None and not metrics.empty),
+        GuideStep("Predict new data", "Prediction", None),
     ]
 
 
-def show_guide():
+def show_guide() -> None:
     # Drawn at the end of the run, so steps finished in this run are already ticked
     steps = guide_steps()
     icons = {True: "✓", False: "○", None: "○"}

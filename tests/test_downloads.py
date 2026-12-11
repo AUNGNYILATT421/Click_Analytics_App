@@ -7,23 +7,26 @@ import zipfile
 import joblib
 import pytest
 import streamlit
+from typing import NoReturn
+from conftest import TrainedApp
 from streamlit.delta_generator import DeltaGenerator
 
 
 class NoSessionState:
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> NoReturn:
         raise RuntimeError("st.session_state isn't available when a download is built")
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: str) -> NoReturn:
         raise RuntimeError("st.session_state isn't available when a download is built")
 
 
-def test_every_download_builds_its_file_when_clicked(trained_titanic, monkeypatch):
+def test_every_download_builds_its_file_when_clicked(trained_titanic: TrainedApp, monkeypatch: pytest.MonkeyPatch) -> None:
     at, _ = trained_titanic
     builders = {}
     original = DeltaGenerator.download_button
 
-    def recording(self, label, data, *args, **kwargs):
+    def recording(self: DeltaGenerator, label: str, data: object, *args: object, **kwargs: object) -> object:
+        # Stands in for st.download_button: remembers each download's build function, then draws the real button
         if callable(data):
             builders[kwargs.get("key") or label] = data
         return original(self, label, data, *args, **kwargs)

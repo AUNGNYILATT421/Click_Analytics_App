@@ -5,10 +5,12 @@ import numpy as np
 import pandas as pd
 from sklearn.datasets import load_breast_cancer, load_diabetes
 
-from conftest import ROOT, errors, new_app, split, train
+from conftest import ROOT, TrainedApp, errors, new_app, split, train
+from streamlit.testing.v1 import AppTest
 
 
-def run_cv(at):
+def run_cv(at: AppTest) -> pd.DataFrame:
+    # Returns the cross-validation table shown in the app
     at.button(key="cv_apply").click().run()
     assert not errors(at)
     tables = [d.value for d in at.dataframe if "Part" in d.value.columns]
@@ -16,7 +18,7 @@ def run_cv(at):
     return tables[-1]
 
 
-def test_cross_validation_in_the_app(trained_titanic):
+def test_cross_validation_in_the_app(trained_titanic: TrainedApp) -> None:
     at, _ = trained_titanic
     table = run_cv(at)
     scores = table.iloc[:5, 1].astype(float)
@@ -25,7 +27,7 @@ def test_cross_validation_in_the_app(trained_titanic):
     assert np.isclose(float(table.iloc[5, 1]), scores.mean(), atol=1e-4)
 
 
-def test_cross_validation_with_preprocessing_balanced_classes_and_catboost():
+def test_cross_validation_with_preprocessing_balanced_classes_and_catboost() -> None:
     # Training-time filling (a Pipeline), balanced class weights, and CatBoost (which writes files unless told not to)
     data = load_breast_cancer(as_frame=True).frame
     data = pd.concat([data[data.target == 1].head(300), data[data.target == 0].head(40)]).reset_index(drop=True)   # 12% minority
@@ -39,7 +41,7 @@ def test_cross_validation_with_preprocessing_balanced_classes_and_catboost():
     assert set(os.listdir(ROOT)) - before == set(), "files were written to the app folder"
 
 
-def test_cross_validation_for_regression_reports_errors_as_positive_numbers():
+def test_cross_validation_for_regression_reports_errors_as_positive_numbers() -> None:
     at = new_app(load_diabetes(as_frame=True).frame)
     split(at, "target")
     at.selectbox(key="problem_type").select("Regression").run()

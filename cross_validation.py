@@ -1,7 +1,9 @@
-# cross_validation.py
-# Checks how stable the trained model is: the best model type and settings FLAML found are retrained on
-# k parts of the training set and scored on the remaining part (k-fold cross-validation). No new search is
-# run and the test set is never used, so it costs about k fits of one model.
+"""
+cross_validation.py
+Checks how stable the trained model is: the best model type and settings FLAML found are retrained on
+k parts of the training set and scored on the remaining part (k-fold cross-validation). No new search is
+run and the test set is never used, so it costs about k fits of one model.
+"""
 
 import numpy as np
 import pandas as pd
@@ -11,16 +13,20 @@ from sklearn.metrics import get_scorer
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import LabelEncoder
+from typing import Any
+from schemas import ProblemType, TrainedModel
 
 LARGE_TRAINING_SET = 50_000    # above this, 3 folds instead of 5 to keep the time and memory down
 
 # FLAML metric -> scikit-learn scorer (scorers are "higher is better": errors are negated)
-SCORERS = {"accuracy": "accuracy", "roc_auc": "roc_auc", "roc_auc_ovr": "roc_auc_ovr", "f1": "f1", "macro_f1": "f1_macro",
+SCORERS: dict[str, str] = {"accuracy": "accuracy", "roc_auc": "roc_auc", "roc_auc_ovr": "roc_auc_ovr", "f1": "f1", "macro_f1": "f1_macro",
            "log_loss": "neg_log_loss", "r2": "r2", "mae": "neg_mean_absolute_error", "mse": "neg_mean_squared_error",
            "rmse": "neg_root_mean_squared_error"}
 
 
-def untrained_copy(estimator):
+def untrained_copy(estimator: Any) -> Any:
+    # estimator: one model of a single type (LightGBM, CatBoost, ...). These libraries follow scikit-learn's fit/predict
+    # interface but don't share one Python class, so Any is the honest type
     # Same model type and settings, not trained yet
     if type(estimator).__name__.startswith("CatBoost"):
         # FLAML trains CatBoost with early stopping (up to 8,192 trees, stopping when the validation score stops improving):
@@ -33,7 +39,8 @@ def untrained_copy(estimator):
     return clone(estimator)
 
 
-def best_config_estimator(model):
+def best_config_estimator(model: TrainedModel) -> Any:
+    # Returns a single-type model (see untrained_copy), or a Pipeline ending with one
     # An untrained copy of the best model FLAML found (same type and settings), with the same training-time preprocessing
     automl = model.named_steps["model"] if isinstance(model, Pipeline) else model
     estimator = untrained_copy(automl.model.estimator)
@@ -42,8 +49,9 @@ def best_config_estimator(model):
     return estimator
 
 
-def run_cross_validation(model, X, y, metric, problem_type, balanced):
-    # Returns (scores per fold, number of folds) or (None, reason)
+def run_cross_validation(model: TrainedModel, X: pd.DataFrame, y: pd.Series, metric: str, problem_type: ProblemType,
+                         balanced: bool) -> tuple[np.ndarray, int] | tuple[None, str]:
+    # Returns (scores per fold, number of folds) or (None, reason). metric is FLAML's name, e.g. "macro_f1"
     folds = 3 if len(X) > LARGE_TRAINING_SET else 5
     if problem_type == "Classification":
         y = LabelEncoder().fit_transform(y)    # some model types (e.g. XGBoost) need classes numbered 0, 1, 2, ...
@@ -74,7 +82,7 @@ def run_cross_validation(model, X, y, metric, problem_type, balanced):
     return (-scores if SCORERS[metric].startswith("neg_") else scores), folds
 
 
-def show_cross_validation(model, X_train, y_train):
+def show_cross_validation(model: TrainedModel, X_train: pd.DataFrame, y_train: pd.Series) -> None:
     trained = st.session_state.get('trained_settings')
     if trained is None:
         return

@@ -3,11 +3,6 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-import seaborn as sns
-import plotly.express as px
-import time
-from PIL import Image
-from wordcloud import WordCloud
 from utils import new_line, short_list
 from data_check import class_balance
 from cross_validation import show_cross_validation
@@ -21,6 +16,9 @@ from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler
 
 import threading
+from collections.abc import Callable
+from matplotlib.figure import Figure
+from schemas import ModelBundle, ProblemType, TrainedModel, TrainedSettings
 
 # Several users can use the app at the same time: Streamlit runs every browser session in the same Python process.
 # FLAML's search keeps global state in that process, so two searches running at once break each other (one fails and the
@@ -31,7 +29,7 @@ _SEARCH_LOCK = threading.Lock()
 _queue_lock = threading.Lock()
 _searches_waiting_or_running = 0
 
-def _user_still_connected():
+def _user_still_connected() -> bool:
     # A user who closes the tab while waiting keeps their place unless we check: their turn would then train a model that
     # nobody sees while everyone behind them waits. Streamlit reports whether the browser is still connected.
     try:
@@ -41,7 +39,8 @@ def _user_still_connected():
     except Exception:
         return True   # if Streamlit can't tell (e.g. in tests), assume the user is still there
 
-def run_one_search_at_a_time(search):
+def run_one_search_at_a_time(search: Callable[[], None]) -> None:
+    # search: a function with no arguments that runs the model search; it is called once the server is free
     global _searches_waiting_or_running
     with _queue_lock:
         _searches_waiting_or_running += 1
@@ -73,10 +72,11 @@ def run_one_search_at_a_time(search):
         with _queue_lock:
             _searches_waiting_or_running -= 1
 
-IMPUTE_STRATEGIES = {"Mean": "mean", "Median": "median", "Most Frequent": "most_frequent"}
-SCALERS = {"Standard Scaling": StandardScaler, "MinMax Scaling": MinMaxScaler, "Robust Scaling": RobustScaler}
+IMPUTE_STRATEGIES: dict[str, str] = {"Mean": "mean", "Median": "median", "Most Frequent": "most_frequent"}
+SCALERS: dict[str, type] = {"Standard Scaling": StandardScaler, "MinMax Scaling": MinMaxScaler, "Robust Scaling": RobustScaler}
 
-def add_training_preprocessing(model):
+def add_training_preprocessing(model: AutoML) -> TrainedModel:
+    # Returns the AutoML itself when no preprocessing was chosen, otherwise a Pipeline ending with it
     # Wrap the model in a Pipeline so filling and scaling are learned from X_train only (no test data leaks in)
     # and are saved inside the downloaded model
     impute = st.session_state.get('train_impute', "None")
@@ -103,19 +103,21 @@ model.fit(X_train, y_train)
     # which scikit-learn 1.4.2 (inside FLAML) can't read. FLAML works fine with the plain arrays instead
     return Pipeline(steps + [("model", model)])
 
-def split_data_parts():
+def split_data_parts() -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
+    # Returns (all features, all targets, both side by side)
     # All the split data (train + validation + test) that the model will be trained and evaluated on
     X_parts = [st.session_state[k] for k in ('X_train', 'X_val', 'X_test') if st.session_state.get(k) is not None]
     y_parts = [st.session_state[k] for k in ('y_train', 'y_val', 'y_test') if st.session_state.get(k) is not None]
     X, y = pd.concat(X_parts), pd.concat(y_parts)
     return X, y, pd.concat([X, y], axis=1)
 
-def count_duplicate_rows():
+def count_duplicate_rows() -> int:
     return int(split_data_parts()[2].duplicated().sum())
 
-def find_training_problems():
+def find_training_problems() -> list[str]:
+    # Each problem is a message in Markdown; an empty list means training can start
     X, y, data = split_data_parts()
-    problems = []
+    problems: list[str] = []
 
     # Duplicate rows block training unless the user chose to train with them
     n_dup = int(data.duplicated().sum())
@@ -154,7 +156,7 @@ def find_training_problems():
 
     return problems
 
-def model_bundle(model):
+def model_bundle(model: TrainedModel) -> ModelBundle:
     # The model together with everything needed to prepare raw new data. Collected while the page runs: the download
     # file itself is built later, when the button is clicked, and session state isn't available then
     from recipe import required_inputs
@@ -165,7 +167,7 @@ def model_bundle(model):
             "target": target, "model_columns": model_columns, "input_schema": schema, "recipe": recipe,
             "needed_inputs": [c for c in required_inputs(recipe, list(schema), [str(c) for c in model_columns]) if c != target]}
 
-def model_bytes(bundle):
+def model_bytes(bundle: ModelBundle) -> bytes:
     # Serialize the bundle in memory (not to a shared file on disk). Use it outside the app with predict_with_bundle.py
     from importlib.metadata import version
     bundle = dict(bundle, packages={p: version(p) for p in ("flaml", "scikit-learn", "pandas", "numpy", "lightgbm", "xgboost", "catboost")})
@@ -174,7 +176,7 @@ def model_bytes(bundle):
     return buffer.getvalue()
 
 # Automated model training with FLAML: model types users can choose from (label -> FLAML name)
-AUTOML_MODELS = {
+AUTOML_MODELS: dict[ProblemType, dict[str, str]] = {
     "Classification": {"LightGBM": "lgbm", "XGBoost": "xgboost", "XGBoost (limited depth)": "xgb_limitdepth",
                        "Random Forest": "rf", "Extra Trees": "extra_tree", "CatBoost": "catboost",
                        "Logistic Regression (L1)": "lrl1", "Logistic Regression (L2)": "lrl2", "K-Nearest Neighbors": "kneighbor"},
@@ -182,22 +184,24 @@ AUTOML_MODELS = {
                    "Random Forest": "rf", "Extra Trees": "extra_tree", "CatBoost": "catboost", "K-Nearest Neighbors": "kneighbor"},
 }
 # FLAML's usual selection; slower K-Nearest Neighbors and L2 Logistic Regression are off by default
-DEFAULT_AUTOML_MODELS = ["LightGBM", "XGBoost", "XGBoost (limited depth)", "Random Forest", "Extra Trees", "CatBoost", "Logistic Regression (L1)"]
-AUTOML_METRICS = {
+DEFAULT_AUTOML_MODELS: list[str] = ["LightGBM", "XGBoost", "XGBoost (limited depth)", "Random Forest", "Extra Trees", "CatBoost", "Logistic Regression (L1)"]
+AUTOML_METRICS: dict[ProblemType, dict[str, str]] = {
     "Classification": {"Accuracy": "accuracy", "ROC AUC": "roc_auc", "F1 Score": "f1", "Log Loss": "log_loss"},
     "Regression": {"R2 Score": "r2", "Mean Absolute Error (MAE)": "mae", "Mean Squared Error (MSE)": "mse",
                    "Root Mean Squared Error (RMSE)": "rmse"},
 }
 # FLAML stores results as a loss: 1 - score for these "higher is better" metrics, the metric itself for the others
-LOWER_IS_BETTER = {"log_loss", "mae", "mse", "rmse"}
+LOWER_IS_BETTER: set[str] = {"log_loss", "mae", "mse", "rmse"}
 
-def flaml_metric(metric, y_train):
+def flaml_metric(metric: str, y_train: pd.Series) -> str:
+    # metric and the result are FLAML's metric names, e.g. "f1" -> "macro_f1"
     # ROC AUC and F1 need their multiclass versions when the target has more than two classes
     if pd.Series(y_train).nunique() > 2:
         return {"roc_auc": "roc_auc_ovr", "f1": "macro_f1"}.get(metric, metric)
     return metric
 
-def automl_leaderboard(automl, metric, metric_label, problem_type):
+def automl_leaderboard(automl: AutoML, metric: str, metric_label: str, problem_type: ProblemType) -> pd.DataFrame:
+    # Columns: "Model" and "Best validation <metric>"; rows numbered from 1
     # Best validation score of each model type FLAML tried, best first
     names = {v: k for k, v in AUTOML_MODELS[problem_type].items()}
     rows = []
@@ -213,7 +217,10 @@ def automl_leaderboard(automl, metric, metric_label, problem_type):
         board.index += 1
     return board
 
-def fit_and_store(X_train, y_train, problem_type, metric_label, model_labels, time_budget):
+def fit_and_store(X_train: pd.DataFrame | None, y_train: pd.Series | None, problem_type: ProblemType,
+                  metric_label: str, model_labels: list[str], time_budget: int) -> None:
+    # metric_label and model_labels are the names shown to users (keys of AUTOML_METRICS / AUTOML_MODELS);
+    # time_budget is in seconds. The result is stored in st.session_state, not returned
     # Mark the model as trained only after the search succeeds, so evaluation never uses a stale model
     if X_train is None or y_train is None:
         st.session_state['trained_model_bool'] = False
@@ -244,7 +251,7 @@ sample_weight = compute_sample_weight("balanced", y_train)   # passed to model.f
     # A Pipeline passes the search settings to its last step (the AutoML search) as "model__<setting>"
     fit_settings = {f"model__{k}": v for k, v in settings.items()} if isinstance(model, Pipeline) else settings
 
-    def search():
+    def search() -> None:
         with st.spinner(f"Searching for the best model (up to {time_budget} seconds)..."):
             model.fit(X_train, y_train, **fit_settings)
 
@@ -263,7 +270,7 @@ sample_weight = compute_sample_weight("balanced", y_train)   # passed to model.f
     st.session_state['trained_model'] = model
     st.session_state['trained_model_bool'] = True
     # What the model was optimised for (used by cross-validation)
-    st.session_state['trained_settings'] = (metric_label, metric, problem_type, "sample_weight" in settings)
+    st.session_state['trained_settings'] = TrainedSettings(metric_label, metric, problem_type, "sample_weight" in settings)
     st.session_state['automl_leaderboard'] = automl_leaderboard(automl, metric, metric_label, problem_type)
 
     # Forget cached predictions and metrics so the new model is evaluated from scratch
@@ -277,7 +284,8 @@ sample_weight = compute_sample_weight("balanced", y_train)   # passed to model.f
     st.session_state['train_message'] = ("success", f"Model Trained Successfully! The best model is **{best}**.")
     st.rerun()
 
-def auc_score(model, X, y):
+def auc_score(model: TrainedModel, X: pd.DataFrame, y: pd.Series) -> float:
+    # NaN when AUC isn't defined for this data
     # AUC is computed from predicted probabilities (not predicted labels); one-vs-rest for more than two classes
     from sklearn.metrics import roc_auc_score
     proba = model.predict_proba(X)
@@ -288,7 +296,7 @@ def auc_score(model, X, y):
     except ValueError:
         return np.nan   # e.g. a set that contains only one class: AUC isn't defined
 
-def plot_multiclass_roc(model, X_test, y_test):
+def plot_multiclass_roc(model: TrainedModel, X_test: pd.DataFrame, y_test: pd.Series) -> Figure:
     # One ROC curve per class (that class vs. all others) on the test set
     from sklearn.metrics import RocCurveDisplay
     proba = model.predict_proba(X_test)
@@ -300,7 +308,7 @@ def plot_multiclass_roc(model, X_test, y_test):
     ax.set_ylabel("True Positive Rate")
     return fig
 
-def show_permutation_importance(model, X_test, y_test):
+def show_permutation_importance(model: TrainedModel, X_test: pd.DataFrame, y_test: pd.Series) -> None:
     # Model-agnostic importance: how much the test score drops when one feature's values are shuffled
     from sklearn.inspection import permutation_importance
     score_name = "accuracy" if st.session_state.get('problem_type') == "Classification" else "R2 score"
@@ -331,7 +339,7 @@ def show_permutation_importance(model, X_test, y_test):
         st.pyplot(fig)
         plt.close(fig)
 
-def display_model_building_options(X_train, y_train):
+def display_model_building_options(X_train: pd.DataFrame | None, y_train: pd.Series | None) -> None:
 
     new_line()
     st.markdown("### Building the Model")

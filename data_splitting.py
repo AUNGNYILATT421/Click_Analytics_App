@@ -4,11 +4,12 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from sklearn.model_selection import train_test_split
-from utils import new_line, short_list
+from utils import short_list
 from data_check import near_leaks, NEAR_LEAK
 from recipe import record_step
 
-def display_splitting_options(df):
+def display_splitting_options(df: pd.DataFrame) -> tuple[str | None, str]:
+    # Returns (target column, chosen split: "Select", "Train and Test" or "Train, Validation, and Test")
     st.markdown("### Data Splitting", unsafe_allow_html=True)
     
     target, sets = None, None
@@ -29,7 +30,8 @@ def display_splitting_options(df):
 
     return target, sets
 
-def remove_target_leaks(df, target):
+def remove_target_leaks(df: pd.DataFrame, target: str) -> list[str]:
+    # Returns the names of the removed columns (df is changed in place)
     # Features 100% correlated with the target give the answer away, so remove them before splitting
     if not pd.api.types.is_numeric_dtype(df[target]):
         return []
@@ -46,16 +48,17 @@ df.drop(columns={leaks}, inplace=True)
         st.session_state['df'] = df
     return leaks
 
-def show_removed_leaks(leaks, target):
+def show_removed_leaks(leaks: list[str], target: str) -> None:
     if leaks:
         st.warning(f"The features **`{leaks}`** are 100% correlated with the target **`{target}`**, so they would give the answer away "
                    "and the model wouldn't learn anything useful. They have been removed from the dataset.")
 
-def data_fingerprint(df):
+def data_fingerprint(df: pd.DataFrame) -> tuple[tuple[str, ...], tuple[str, ...], int]:
+    # (column names, dtypes, one number computed from every value)
     # Changes whenever any value, column name or dtype changes
     return (tuple(map(str, df.columns)), tuple(map(str, df.dtypes)), int(pd.util.hash_pandas_object(df, index=True).sum()))
 
-def clear_trained_model():
+def clear_trained_model() -> None:
     # A model (and its predictions/metrics) belongs to the split it was trained on
     st.session_state['trained_model'] = None
     st.session_state['trained_model_bool'] = False
@@ -67,19 +70,20 @@ def clear_trained_model():
     for key in ('y_pred_train', 'y_pred_val', 'y_pred_test'):
         st.session_state[key] = None
 
-def plain_column_names(*frames):
+def plain_column_names(*frames: pd.DataFrame) -> None:
+    # *frames: any number of DataFrames, changed in place
     # scikit-learn 1.4.2 (used inside FLAML) can't read pandas 3's text-typed column names,
     # so the split data stores its column names as plain Python objects
     for frame in frames:
         frame.columns = pd.Index(list(frame.columns), dtype=object)
 
-def record_split():
+def record_split() -> None:
     # Remember which data this split was made from, and drop any model trained on an earlier split
     st.session_state['split_fingerprint'] = data_fingerprint(st.session_state['df'])
     st.session_state['split_discarded'] = False
     clear_trained_model()
 
-def discard_split_if_data_changed():
+def discard_split_if_data_changed() -> None:
     # If the data changed after splitting, the split is out of date: discard it so Model Building stays hidden
     if st.session_state.get('X_train') is not None and st.session_state.get('split_fingerprint') != data_fingerprint(st.session_state['df']):
         for key in ('X_train', 'X_val', 'X_test', 'y_train', 'y_val', 'y_test'):
@@ -92,7 +96,8 @@ def discard_split_if_data_changed():
         st.warning("The data has changed since it was split, so the old split and any model trained on it have been discarded. "
                    "Please **split the data again** to continue to model building.")
 
-def train_test_split_ui(df, target, train_size, test_size):
+def train_test_split_ui(df: pd.DataFrame, target: str, train_size: float, test_size: float) -> None:
+    # train_size, test_size: shares of the rows, e.g. 0.8 and 0.2
     col1, col2, col3 = st.columns([1, 2, 1])
     with col2:
         if st.button("Split Data", type="primary"):
@@ -129,7 +134,7 @@ X_train, X_test, y_train, y_test = train_test_split(df.drop('{target}', axis=1),
                 test = pd.concat([X_test, y_test], axis=1)
                 st.download_button("Download Test Set", lambda: test.to_csv(index=False).encode('utf-8'), "test.csv", "text/csv", key='test2', on_click="ignore")
 
-def train_val_test_split_ui(df, target, train_size, val_size, test_size):
+def train_val_test_split_ui(df: pd.DataFrame, target: str, train_size: float, val_size: float, test_size: float) -> None:
     if float(train_size + val_size + test_size) != 1.0:
         st.error(f"The sum of Train, Validation, and Test sizes must be equal to 1.0, your sum is: **train** + **validation** + **test** = **{train_size}** + **{val_size}** + **{test_size}** = **{sum([train_size, val_size, test_size])}**")
     else:
@@ -180,7 +185,7 @@ X_val, X_test, y_val, y_test = train_test_split(X_rem, y_rem, train_size= {val_s
                     st.download_button("Download Test Set", lambda: test.to_csv(index=False).encode("utf-8"), "test.csv", "text/csv", key="test3", on_click="ignore")
 
 
-def split_data(df):
+def split_data(df: pd.DataFrame) -> None:
     target, sets = display_splitting_options(df)
 
     if not (sets and target):

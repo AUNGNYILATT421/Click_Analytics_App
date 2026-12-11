@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
-import streamlit as st
+from types import ModuleType
+from typing import Literal
 import plotly.express as px
 from utils import new_line, short_list
 from recipe import record_step
@@ -9,7 +10,8 @@ from recipe import record_step
 ONE_HOT_MAX_PER_FEATURE = 10
 ONE_HOT_MAX_TOTAL = 20
 
-def handle_categorical_data(st, df):
+def handle_categorical_data(st: ModuleType, df: pd.DataFrame) -> None:
+    # st: the streamlit module itself, passed in by app.py
 
     # Encoding
     new_line()
@@ -134,7 +136,8 @@ def handle_categorical_data(st, df):
         if show_df:
             st.dataframe(df, use_container_width=True)
 
-def apply_encoding(df, features, method, st):
+def apply_encoding(df: pd.DataFrame, features: list[str],
+                   method: Literal["Ordinal Encoding", "One Hot Encoding", "Count Frequency Encoding"], st: ModuleType) -> None:
     if method == "Ordinal Encoding":
         from sklearn.preprocessing import OrdinalEncoder
         encoder = OrdinalEncoder()

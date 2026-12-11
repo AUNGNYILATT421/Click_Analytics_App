@@ -1,14 +1,15 @@
-import streamlit as st
 import numpy as np
+import pandas as pd
+from types import ModuleType
+from typing import Literal
 from utils import new_line, short_list
-import time
 from progress_bar import progress_bar
 from recipe import record_step
 
 # Exponential Transformation is not recommended when values are larger than this in magnitude
 EXP_LARGE_VALUE = 10
 
-def unsuitable_for(values, trans):
+def unsuitable_for(values: pd.Series, trans: str) -> bool:
     # Whether a transformation is not recommended for these (non-missing) values
     if trans == "Log Transformation":
         return values.min() <= 0
@@ -18,7 +19,10 @@ def unsuitable_for(values, trans):
         return values.abs().max() > EXP_LARGE_VALUE
     return False
 
-def overall_transformation_recommendation(df, features, trans):
+def overall_transformation_recommendation(df: pd.DataFrame, features: list[str],
+                                          trans: Literal["Log Transformation", "Square Root Transformation",
+                                                         "Cube Root Transformation", "Exponential Transformation"]) -> str | None:
+    # Returns None when the chosen transformation suits every selected feature, otherwise a message with a better choice
     # If the chosen transformation doesn't suit every feature, recommend the strongest one that suits them all
     columns = {f: df[f].dropna() for f in features if not df[f].dropna().empty}
     unsuitable = [f for f, v in columns.items() if unsuitable_for(v, trans)]
@@ -36,7 +40,8 @@ def overall_transformation_recommendation(df, features, trans):
     best = "Log Transformation" if smallest > 0 else "Square Root Transformation" if smallest >= 0 else "Cube Root Transformation"
     return message + f"**{best}** is recommended overall, as it suits all the selected features."
 
-def display_transformation_options(st, df):
+def display_transformation_options(st: ModuleType, df: pd.DataFrame) -> None:
+    # st: the streamlit module itself, passed in by app.py
     # Data Transformation
     new_line()
     st.markdown("### Data Transformation", unsafe_allow_html=True)

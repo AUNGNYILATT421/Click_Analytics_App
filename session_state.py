@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 
-def initial_state():
+def initial_state() -> None:
     state_keys = {
         'df': None, 'X_train': None, 'X_test': None, 'y_train': None, 'y_test': None,
         'X_val': None, 'y_val': None, 'model': None, 'trained_model': False,
