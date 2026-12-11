@@ -4,3 +4,7 @@ __pycache__/
 my_venv/
 .pytest_cache/
 senior_project_thesis/
+project_study/
+RULES.txt
+google_credentials/
+.streamlit/secrets.toml

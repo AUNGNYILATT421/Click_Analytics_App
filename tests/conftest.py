@@ -21,6 +21,10 @@ logging.disable(logging.CRITICAL)
 # The app opens ./assets/logo.png, so the tests run from its folder
 os.chdir(ROOT)
 
+# The tests can't sign in with Google (no browser), so they run as a fixed test user.
+# login.py accepts this only while pytest is running; test_login.py removes it to check the sign-in page.
+os.environ["CLICK_ANALYTICS_TEST_USER"] = "tester@example.com"
+
 
 def titanic_like(n=600, seed=0):
     # Synthetic passenger data with the same kinds of problems as Titanic: IDs, names, text categories, missing values
@@ -134,3 +138,16 @@ def trained_titanic():
     train(at, "Classification")
     assert at.session_state["trained_model"] is not None, errors(at)
     return at, raw
+
+
+# Team storage: every test gets its own empty in-memory Supabase (tests/fake_supabase.py).
+# Without this, the app tests would use the real Supabase project from .streamlit/secrets.toml.
+import team_store
+from fake_supabase import fake_store
+
+
+@pytest.fixture(autouse=True)
+def fake_team_storage(monkeypatch):
+    store, fake = fake_store()
+    monkeypatch.setattr(team_store, "get_store", lambda: store)
+    return store

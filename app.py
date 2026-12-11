@@ -21,10 +21,17 @@ from undo import checkpoint, show_steps_panel
 from data_check import show_data_check
 from guide import show_guide
 from project_file import project_bytes, load_project, ProjectError
+from login import require_login, show_account
+from teams_ui import show_teams
 
 # Set configuration and initialize state
 set_page_config()
 initial_state()
+
+# Sign-in: nothing below runs until the person has signed in with Google
+user = require_login()
+show_account(user)
+team = show_teams(user)      # the team chosen in the sidebar (None if the user has no team yet)
 
 
 # Logo 
