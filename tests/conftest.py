@@ -90,8 +90,6 @@ def train(at: AppTest, problem_type: ProblemType, budget: int = 10, impute: str 
         at.selectbox(key="train_impute").select(impute).run()
     if models:
         at.multiselect(key=f"automl_models_{problem_type}").set_value(models).run()
-    if [c for c in at.checkbox if c.key == "allow_duplicates"]:
-        at.checkbox(key="allow_duplicates").check().run()
     if balance:
         at.checkbox(key="balance_classes").check().run()
     at.button(key="train_model").click().run()
@@ -138,8 +136,8 @@ def trained_titanic() -> TrainedApp:
     # One prepared and trained classification app, shared by several tests (training once keeps the suite fast)
     raw = titanic_like()
     at = new_app(raw)
+    split(at, "Survived")       # the preparation sections appear after the split
     prepare_titanic(at)
-    split(at, "Survived")
     train(at, "Classification")
     assert at.session_state["trained_model"] is not None, errors(at)
     return at, raw

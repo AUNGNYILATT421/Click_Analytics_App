@@ -3,6 +3,7 @@ cross_validation.py
 Checks how stable the trained model is: the best model type and settings FLAML found are retrained on
 k parts of the training set and scored on the remaining part (k-fold cross-validation). No new search is
 run and the test set is never used, so it costs about k fits of one model.
+Like the train/test split, the parts are grouped: rows that look the same are always in the same part.
 """
 
 import numpy as np
@@ -10,11 +11,12 @@ import pandas as pd
 import streamlit as st
 from sklearn.base import clone
 from sklearn.metrics import get_scorer
-from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.model_selection import GroupKFold, StratifiedGroupKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import LabelEncoder
 from typing import Any
 from schemas import ProblemType, TrainedModel
+from data_check import row_keys
 
 LARGE_TRAINING_SET = 50_000    # above this, 3 folds instead of 5 to keep the time and memory down
 
@@ -53,15 +55,23 @@ def run_cross_validation(model: TrainedModel, X: pd.DataFrame, y: pd.Series, met
                          balanced: bool) -> tuple[np.ndarray, int] | tuple[None, str]:
     # Returns (scores per fold, number of folds) or (None, reason). metric is FLAML's name, e.g. "macro_f1"
     folds = 3 if len(X) > LARGE_TRAINING_SET else 5
+    # One group per distinct row (features and target): a row and its copies are always in the same part, otherwise
+    # a part would be scored on copies of rows the model was just trained on
+    groups = row_keys(pd.concat([X, y], axis=1)).to_numpy()
+    n_groups = len(np.unique(groups))
+    if n_groups < 2:
+        return None, "the training rows are all the same"
+    folds = min(folds, n_groups)
     if problem_type == "Classification":
         y = LabelEncoder().fit_transform(y)    # some model types (e.g. XGBoost) need classes numbered 0, 1, 2, ...
         smallest = int(np.bincount(y).min())
         if smallest < 2:
             return None, "a class has fewer than 2 rows in the training set"
         folds = min(folds, smallest)
-        splitter = StratifiedKFold(n_splits=folds, shuffle=True, random_state=42)
+        splitter = StratifiedGroupKFold(n_splits=folds, shuffle=True, random_state=42)
     else:
-        splitter = KFold(n_splits=folds, shuffle=True, random_state=42)
+        # scikit-learn 1.4's GroupKFold can't shuffle; it fills the parts with whole groups, largest first
+        splitter = GroupKFold(n_splits=folds)
     weights = None
     if balanced:
         from sklearn.utils.class_weight import compute_sample_weight
@@ -71,7 +81,7 @@ def run_cross_validation(model: TrainedModel, X: pd.DataFrame, y: pd.Series, met
     scores = []
     # One fold at a time with a fresh copy of the model: the model itself already uses the CPU cores, and only one
     # copy is in memory at once (scikit-learn's cross_validate can't copy some FLAML models, e.g. CatBoost)
-    for train_rows, test_rows in splitter.split(X, y):
+    for train_rows, test_rows in splitter.split(X, y, groups):
         estimator = best_config_estimator(model)
         fit = {}
         if weights is not None:
@@ -111,4 +121,6 @@ def show_cross_validation(model: TrainedModel, X_train: pd.DataFrame, y_train: p
         table = pd.DataFrame({"Part": [f"{i + 1}" for i in range(folds)] + ["Mean", "Spread (std)"],
                               label: list(np.round(scores, 4)) + [round(float(scores.mean()), 4), round(float(scores.std()), 4)]})
         st.dataframe(table, hide_index=True, use_container_width=True)
-        st.caption(f"{folds}-fold cross-validation on the {len(X_train):,} training rows: {label} = {scores.mean():.4f} ± {scores.std():.4f}.")
+        st.caption(f"{folds}-fold cross-validation on the {len(X_train):,} training rows: {label} = {scores.mean():.4f} ± {scores.std():.4f}. "
+                   "The preparation steps learned their values (e.g. a fill value or a scaler) from all the training rows, "
+                   "including each part left out, so these scores can be slightly optimistic. The test score isn't affected.")

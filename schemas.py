@@ -12,6 +12,7 @@ NamedTuple: a tuple whose parts also have names. It still unpacks like a tuple, 
 
 from typing import Literal, NamedTuple, NotRequired, TypedDict
 
+import pandas as pd
 from flaml import AutoML
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
@@ -24,16 +25,19 @@ from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 # kinds of step that keep exactly the same information share one TypedDict.
 
 class TrainingOnlyStep(TypedDict):
-    # Changes to the training rows only, with nothing to replay on new rows:
-    # "rows" = rows deleted, duplicates removed, or rows with missing values dropped;
-    # "ffill_bfill" = missing values filled from neighbouring rows
-    op: Literal["rows", "ffill_bfill"]
+    # "rows" = rows deleted by hand, or duplicate rows removed: a choice about particular training rows,
+    # so it is never replayed (not on the validation/test rows, not on new rows)
+    op: Literal["rows"]
     label: str
 
 class ColumnsStep(TypedDict):
     # "drop_columns" = these columns removed; "select_columns" = only these columns kept;
-    # "blank_to_missing" = empty or space-only text in these columns turned into missing values
-    op: Literal["drop_columns", "select_columns", "blank_to_missing"]
+    # "blank_to_missing" = empty or space-only text in these columns turned into missing values;
+    # "drop_missing" = rows with a missing value in any of these columns removed;
+    # "ffill_bfill" = missing values in these columns filled from the neighbouring rows of the same set.
+    # "drop_missing" and "ffill_bfill" are rules about whole sets of rows: they are replayed on the validation/test
+    # rows (recipe.prepare_held_out) but not on new rows for prediction
+    op: Literal["drop_columns", "select_columns", "blank_to_missing", "drop_missing", "ffill_bfill"]
     columns: list[str]
     label: str
 
@@ -106,6 +110,48 @@ class ColumnInfo(TypedDict):
     non_negative: NotRequired[bool]      # True when the loaded data had no negative numbers (not set for "bool")
 
 InputSchema = dict[str, ColumnInfo]      # column name -> what kind of value it takes
+
+
+# ---- Data splitting (data_splitting.py) -------------------------------------------------------------------------
+# The data is split BEFORE it is prepared, so no preparation step can learn anything from the validation or test rows.
+# After the split, st.session_state.df holds the training rows only; every preparation section changes those and records
+# a recipe step with the values it learned from them. The validation and test rows are kept raw (as they were at the
+# split) and are prepared only by replaying those recorded steps, the same way new rows are prepared for prediction.
+
+SplitSets = Literal["Train and Test", "Train, Validation, and Test"]
+
+class SplitSettings(TypedDict):
+    # What the user chose when splitting. Saved in project files, so reopening a project makes exactly the same split
+    target: str             # the column the model will predict
+    sets: SplitSets
+    train_size: float       # share of the rows, e.g. 0.7
+    val_size: float         # 0.0 when there is no validation set
+    test_size: float
+    seed: int               # random_state for train_test_split: the same seed puts the same rows in each set every time
+    ignored_columns: list[str]  # ID columns left out when comparing rows (data_check.identifier_columns)
+    remove_repeats: bool    # True = rows that repeat another row (apart from the ID columns) were removed before splitting.
+                            # Either way, rows that look the same always go into the same set (a grouped split)
+
+class SplitState(TypedDict):
+    # Stored as st.session_state['split'] once the data has been split (None before that)
+    settings: SplitSettings
+    data: pd.DataFrame              # every row as it was at the split, target included; never changed. Splitting again
+                                    # starts over from it, and the validation/test rows are read from it
+    train_index: pd.Index           # which rows of `data` are in each set
+    val_index: pd.Index | None      # None for 2 sets
+    test_index: pd.Index
+    steps_at_split: int             # len(recipe) at the split: the steps after this many were learned from the
+                                    # training rows only, so they are the ones replayed on the validation/test rows
+
+
+# ---- Project files (project_file.py, opened in app.py) ----------------------------------------------------------
+
+class OpenedProject(NamedTuple):
+    # What project_file.load_project reads back from a saved project
+    df: pd.DataFrame                # the current data: the prepared training rows if the project was split, else all rows
+    input_schema: InputSchema       # the columns of the data as it was first loaded
+    recipe: list[RecipeStep]        # every recorded step
+    split: SplitState | None        # the split, exactly as it was; None if the project was saved before splitting
 
 
 # ---- Training (model_building.py), also used by evaluation and prediction --------------------------------------

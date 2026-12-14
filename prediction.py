@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from schemas import InputSchema, ProblemType, RecipeStep, TrainedModel
 from utils import new_line, short_list
 from data_loading import load_data
-from recipe import required_inputs, prepare_row, prepare_rows, feature_sources, target_steps, input_kind
+from recipe import required_inputs, prepare_row, prepare_rows, feature_sources, target_steps, input_kind, ROW_STEPS
 
 # Largest file predicted at once: keeps memory use small on a laptop and on Streamlit Community Cloud
 MAX_BATCH_ROWS = 100_000
@@ -133,7 +133,7 @@ def show_prediction() -> None:
             if from_target:
                 problem = (f"{'the feature' if len(from_target) == 1 else 'the features'} {short_list(from_target)} "
                            f"{'is' if len(from_target) == 1 else 'are'} built from the target **`{target}`** itself, which isn't known for new data. "
-                           "This also means the model saw part of the answer during training: remove these features, then split and train again.")
+                           "This also means the model saw part of the answer during training: remove these features (in Exploratory Data Analysis → Delete Columns), then train again.")
                 st.warning(f"This row can't be predicted: {problem}")
             elif empty:
                 st.info(f"Please fill in every field. Still empty: {short_list(empty)}.")
@@ -164,8 +164,8 @@ def show_prediction() -> None:
         # Show how the row is prepared, so the process is transparent
         if recipe:
             st.caption("Steps applied to new rows, in order: "
-                       + " → ".join(step["label"] for step in recipe if step["op"] != "rows")
-                       + (" (row cleaning steps such as deleting rows apply to the training data only)." if any(s["op"] == "rows" for s in recipe) else "."))
+                       + " → ".join(step["label"] for step in recipe if step["op"] not in ROW_STEPS)
+                       + (" (row cleaning steps such as dropping rows aren't applied to new rows)." if any(s["op"] in ROW_STEPS for s in recipe) else "."))
 
 
 def predict_table(df: pd.DataFrame, model: TrainedModel, needed: list[str], schema: InputSchema, recipe: list[RecipeStep],
@@ -193,7 +193,7 @@ def predict_file(model: TrainedModel, needed: list[str], schema: InputSchema, re
              f"Up to {MAX_BATCH_ROWS:,} rows at a time.")
     if from_target:
         st.warning(f"These rows can't be predicted: the model uses {short_list(from_target)}, built from the target **`{target}`** itself. "
-                   "Remove these features, then split and train again.")
+                   "Remove these features (in Exploratory Data Analysis → Delete Columns), then train again.")
         return
     uploaded = st.file_uploader("Upload new rows", type=["csv", "xlsx", "xls"], key="predict_file")
     if uploaded is None:

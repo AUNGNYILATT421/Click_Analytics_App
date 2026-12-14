@@ -74,13 +74,18 @@ def transform_feature(df: pd.DataFrame) -> pd.DataFrame:
 def select_feature(df: pd.DataFrame) -> pd.DataFrame:
     st.markdown("#### Feature Selection", unsafe_allow_html=True)
     
-    feat_sel = st.multiselect("Select Feature/s", df.columns.tolist(), key='feat_sel', help="Select the Features you want to keep in the dataset")
+    # The target is always kept: it is in the training rows too, and the model needs it
+    split = st.session_state.get('split')
+    target: str | None = split["settings"]["target"] if split is not None else None
+    options = [c for c in df.columns if c != target]
+    feat_sel = st.multiselect("Select Feature/s", options, key='feat_sel', help="Select the Features you want to keep in the dataset (the target is always kept)")
     
     if feat_sel:
         col1, col2, col3 = st.columns([1, 0.7, 1])
         if col2.button("Select Features"):
-            df = df[feat_sel]
-            record_step({"op": "select_columns", "columns": list(feat_sel), "label": f"Kept only the features {list(feat_sel)}"})
+            keep = list(feat_sel) + ([target] if target in df.columns else [])
+            df = df[keep]
+            record_step({"op": "select_columns", "columns": keep, "label": f"Kept only the features {list(feat_sel)}"})
             st.session_state['df'] = df
             st.success(f"The Features **`{feat_sel}`** have been selected.")
     

@@ -14,6 +14,12 @@ from recipe import required_inputs, prepare_row, prepare_rows
 from prediction import build_row, build_rows, predict_table, explain_row, typical_values
 
 
+def first_complete_row(raw: pd.DataFrame, X_test: pd.DataFrame, needed: list[str]) -> int:
+    # The label of the first test row with a value in every needed column (a valid example row)
+    complete = raw.loc[X_test.index, needed].notna().all(axis=1)
+    return int(complete.index[complete][0])
+
+
 def parts(at: AppTest) -> tuple[TrainedModel, pd.DataFrame, list[RecipeStep], InputSchema, list[str], list[str]]:
     # (model, X_test, recipe, input schema, model columns, original columns a new row needs)
     ss = at.session_state
@@ -39,7 +45,7 @@ def test_new_rows_are_prepared_exactly_like_the_training_data(trained_titanic: T
 def test_file_rows_that_cant_be_predicted_get_a_reason(trained_titanic: TrainedApp) -> None:
     at, raw = trained_titanic
     model, X_test, recipe, schema, cols, needed = parts(at)
-    good = raw.loc[X_test.index[0], needed].to_dict()
+    good = raw.loc[first_complete_row(raw, X_test, needed), needed].to_dict()
     good["Age"] = 30.0
     rows = [good, dict(good, Embarked="X"), dict(good, Age="abc"), dict(good, Pclass=2.5), dict(good, Pclass=None),
             dict(good, Age=-4), dict(good, Pclass=4)]
@@ -97,7 +103,7 @@ def test_why_this_prediction(trained_titanic: TrainedApp) -> None:
 def test_prediction_form_and_explanation_in_the_app(trained_titanic: TrainedApp) -> None:
     at, raw = trained_titanic
     model, X_test, recipe, schema, cols, needed = parts(at)
-    values = raw.loc[X_test.index[0], needed].to_dict()
+    values = raw.loc[first_complete_row(raw, X_test, needed), needed].to_dict()
     values["Age"] = 30.0
     for col, v in values.items():
         key = f"predict_input_{col}"
@@ -120,6 +126,7 @@ def test_numbers_stored_as_text_are_entered_as_numbers() -> None:
     churn = np.where(rng.random(n) < 0.3 + 0.004 * (72 - tenure), "Yes", "No")
     raw = pd.DataFrame({"tenure": tenure, "MonthlyCharges": monthly, "TotalCharges": pd.array(total, dtype="str"), "Churn": churn})
     at = new_app(raw)
+    split(at, "Churn")
     at.checkbox(key="treat_blank").check().run()
     at.multiselect(key="blank_cols").set_value(["TotalCharges"]).run()
     at.button(key="blank_apply").click().run()
@@ -137,7 +144,6 @@ def test_numbers_stored_as_text_are_entered_as_numbers() -> None:
     at.selectbox(key="encoding").select("Ordinal Encoding").run()
     at.button(key="encoding_apply").click().run()
     at.run()
-    split(at, "Churn")
     train(at, "Classification")
     boxes = {b.key: b for b in at.number_input}
     assert "predict_input_TotalCharges" in boxes and "predict_input_TotalCharges" not in {s.key for s in at.selectbox}

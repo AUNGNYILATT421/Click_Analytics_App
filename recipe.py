@@ -1,7 +1,8 @@
 """
 recipe.py
-Records every change applied to the data (and the values learned from it), so a new row of data
-can be prepared exactly the same way before prediction. Nothing is re-learned from the new data.
+Records every change applied to the data (and the values learned from it), so other rows can be prepared
+exactly the same way: the validation and test rows (prepare_held_out) and new rows for prediction (prepare_rows).
+Nothing is re-learned from those rows.
 """
 
 import numpy as np
@@ -39,6 +40,19 @@ def input_kind(col: str, schema: InputSchema, recipe: Sequence[RecipeStep]) -> C
         if step["op"] == "convert" and col in step["columns"]:
             return {"Integer": "int", "Float": "float"}.get(step["to"], schema[col]["kind"])
     return schema[col]["kind"]
+
+
+# Steps that remove or fill rows using the other rows of the same set. New rows for prediction skip them:
+# a row is predicted on its own, so there are no other rows to fill it from, and dropping it would only hide it
+ROW_STEPS: tuple[str, ...] = ("rows", "drop_missing", "ffill_bfill")
+
+
+def blank_mask(s: pd.Series) -> pd.Series:
+    # Returns a True/False Series with the same rows as s
+    # True for text values that are empty or contain only spaces
+    if not (pd.api.types.is_object_dtype(s.dtype) or pd.api.types.is_string_dtype(s.dtype)):
+        return pd.Series(False, index=s.index)
+    return s.apply(lambda v: isinstance(v, str) and v.strip() == "")
 
 
 def record_step(step: RecipeStep) -> None:
@@ -120,8 +134,8 @@ def apply_step(rows: pd.DataFrame, step: RecipeStep, problems: dict[int, str]) -
     # Apply one recorded step to new rows, with the values learned from the training data.
     # Rows that can't be prepared are removed and their reason is stored in `problems` (row index -> message).
     op = step["op"]
-    if op in ("rows", "ffill_bfill", "blank_to_missing"):
-        return rows     # row cleaning applies to the training data only; complete new rows have no blanks to fill
+    if op in ROW_STEPS or op == "blank_to_missing":
+        return rows     # row cleaning isn't applied to new rows (see ROW_STEPS); complete new rows have no blanks to fill
     if op == "drop_columns":
         return rows.drop(columns=_present(rows, step["columns"]))
     if op == "select_columns":
@@ -183,6 +197,37 @@ def apply_step(rows: pd.DataFrame, step: RecipeStep, problems: dict[int, str]) -
             rows[step["name"]] = {"+": a + b, "-": a - b, "*": a * b, "/": a / b}[step["sign"]]
         return rows
     raise StepProblem(f"Unknown step: {op}")
+
+
+def prepare_held_out(raw: pd.DataFrame, steps: Sequence[RecipeStep]) -> tuple[pd.DataFrame, dict[int, str]]:
+    # raw: validation or test rows as they were at the split (target included)
+    # steps: the recipe steps recorded after the split, i.e. recipe[split['steps_at_split']:]
+    # Returns (the prepared rows, target included; {row index: why that row was removed})
+    # Prepares the rows with the values each step learned from the TRAINING rows. Nothing is learned from these rows,
+    # so the validation and test scores show how the model does on data it has never seen, like new data after release.
+    rows = raw.copy()   # some steps change their rows in place; the stored raw rows must stay raw, because they are
+                        # prepared again from the start after every new step or undo
+    problems: dict[int, str] = {}
+    for step in steps:
+        op = step["op"]
+        if op == "blank_to_missing":
+            # The same rule as on the training rows (missing_values_handler); new rows for prediction skip it
+            for col in _present(rows, step["columns"]):
+                rows.loc[blank_mask(rows[col]), col] = np.nan
+        elif op == "drop_missing":
+            # The same rule as on the training rows: a fixed rule, so nothing is learned from these rows
+            cols = _present(rows, step["columns"])
+            missing = rows[cols].isna()
+            rows = _drop_bad(rows, missing.any(axis=1),
+                             lambda i, m=missing: f"Missing value in {[str(c) for c in m.columns[m.loc[i]]]}; "
+                                                  "rows like this were dropped from the training data too.", problems)
+        elif op == "ffill_bfill":
+            # Filled from neighbouring rows of the SAME set, never from training rows
+            cols = _present(rows, step["columns"])
+            rows[cols] = rows[cols].ffill().bfill()
+        else:
+            rows = apply_step(rows, step, problems)    # every other step works the same way as for new rows
+    return rows, problems
 
 
 def prepare_rows(rows: pd.DataFrame, recipe: list[RecipeStep], model_columns: list[str]

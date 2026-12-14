@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from utils import new_line, short_list
-from data_check import class_balance
+from data_check import class_balance, row_keys
 from cross_validation import show_cross_validation
 from flaml import AutoML
 import io
@@ -90,41 +90,39 @@ def add_training_preprocessing(model: AutoML) -> TrainedModel:
     if not steps:
         return model
 
-    step_code = ", ".join(f"('{name}', {step!r})" for name, step in steps)
-    st.session_state.all_the_process += f"""
-# Training-time preprocessing (fitted on X_train only)
-from sklearn.pipeline import Pipeline
-from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler
-model = Pipeline([{step_code}, ('model', model)])
-model.fit(X_train, y_train)
-\n """
     # No set_output(transform="pandas") here: with pandas 3 it would give the data text-typed column names again,
     # which scikit-learn 1.4.2 (inside FLAML) can't read. FLAML works fine with the plain arrays instead
     return Pipeline(steps + [("model", model)])
 
-def split_data_parts() -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
-    # Returns (all features, all targets, both side by side)
-    # All the split data (train + validation + test) that the model will be trained and evaluated on
-    X_parts = [st.session_state[k] for k in ('X_train', 'X_val', 'X_test') if st.session_state.get(k) is not None]
-    y_parts = [st.session_state[k] for k in ('y_train', 'y_val', 'y_test') if st.session_state.get(k) is not None]
-    X, y = pd.concat(X_parts), pd.concat(y_parts)
-    return X, y, pd.concat([X, y], axis=1)
+def repeated_rows_summary() -> tuple[int, int]:
+    # Returns (training rows that repeat another training row, validation/test rows identical to a training row)
+    # Kept until the sets are rebuilt (hashing every row on every click would be wasteful)
+    ss = st.session_state
+    saved = ss.get('repeat_summary')
+    if saved is not None and saved[0] == ss.get('sets_fingerprint'):
+        return saved[1]
+    train = row_keys(pd.concat([ss['X_train'], ss['y_train']], axis=1))
+    held_out = [pd.concat([ss[X], ss[y]], axis=1) for X, y in (('X_val', 'y_val'), ('X_test', 'y_test')) if ss.get(X) is not None]
+    result = (int(train.duplicated().sum()), sum(int(row_keys(rows).isin(train).sum()) for rows in held_out))
+    ss['repeat_summary'] = (ss.get('sets_fingerprint'), result)
+    return result
 
-def count_duplicate_rows() -> int:
-    return int(split_data_parts()[2].duplicated().sum())
+def held_out_sets() -> list[tuple[str, pd.DataFrame, pd.Series]]:
+    # Returns (name, features, target) for the validation set (when there is one) and the test set
+    ss = st.session_state
+    return [(name, ss[X], ss[y]) for name, X, y in (("validation", 'X_val', 'y_val'), ("test", 'X_test', 'y_test'))
+            if ss.get(X) is not None]
 
 def find_training_problems() -> list[str]:
-    # Each problem is a message in Markdown; an empty list means training can start
-    X, y, data = split_data_parts()
+    # Each problem is a message in Markdown; an empty list means training can start.
+    # The training rows are checked first: they are the rows the user changes, and fixing them fixes the validation/test
+    # rows too (the steps are replayed on them). Problems only the validation/test rows have are explained separately,
+    # because those rows can't be edited directly
+    X, y = st.session_state['X_train'], st.session_state['y_train']
+    data = pd.concat([X, y], axis=1)
     problems: list[str] = []
 
-    # Duplicate rows block training unless the user chose to train with them
-    n_dup = int(data.duplicated().sum())
-    if n_dup and not st.session_state.get('allow_duplicates', False):
-        problems.append(f"**Duplicate rows:** {n_dup} rows are exact copies of another row. "
-                        "Remove them in **Exploratory Data Analysis → Remove Duplicate Rows**, "
-                        "or tick **Train with duplicate rows** above.")
+    # Repeated rows don't block training: they may be different records that look alike (see repeated_rows_summary)
 
     # Duplicate columns: same name. When a file has a repeated header,
     # pandas renames the copies "age" -> "age.1", "age.2", so those count as the same name
@@ -153,6 +151,21 @@ def find_training_problems() -> list[str]:
                         "Handle them in **Missing Values**, or choose **Fill Missing Values** above.")
     if y.isnull().any():
         problems.append("**Missing values in the target:** please fill or drop them in **Missing Values**.")
+
+    for name, X_held, y_held in held_out_sets():
+        # Text only in these rows: e.g. a value the training rows never had, in a column that is numeric there
+        text_only = [c for c in X_held.columns if c not in text_cols
+                     and not (pd.api.types.is_numeric_dtype(X_held[c]) or pd.api.types.is_bool_dtype(X_held[c]))]
+        if text_only:
+            problems.append(f"**Text in the {name} rows:** **`{text_only}`** are numbers in the training rows but contain text "
+                            f"in the {name} rows. Convert them with **Exploratory Data Analysis → Change Data Type**: "
+                            f"{name} rows that can't be converted are then left out, with the reason.")
+        # Missing only in these rows: the Missing Values section lists the training rows' gaps, so it can't offer them
+        missing_only = [c for c in X_held.columns if c not in missing_cols and X_held[c].isnull().any()]
+        if missing_only and st.session_state.get('train_impute', "None") == "None":
+            problems.append(f"**Missing values in the {name} rows:** **`{missing_only}`** have no missing values in the training "
+                            f"rows, but some in the {name} rows. Choose **Fill Missing Values** above: the fill value is "
+                            "learned from the training rows.")
 
     return problems
 
@@ -231,21 +244,10 @@ def fit_and_store(X_train: pd.DataFrame | None, y_train: pd.Series | None, probl
     estimators = [AUTOML_MODELS[problem_type][label] for label in model_labels]
     settings = dict(task=problem_type.lower(), metric=metric, estimator_list=estimators, time_budget=time_budget, seed=42, verbose=0)
 
-    st.session_state.all_the_process += f"""
-# Model Building --> Automated machine learning (FLAML)
-from flaml import AutoML
-model = AutoML()
-model.fit(X_train, y_train, {", ".join(f"{k}={v!r}" for k, v in settings.items())})
-\n """
     # Balanced class weights: rows of rare classes count more (computed from the training set only)
     if problem_type == "Classification" and st.session_state.get('balance_classes') and class_balance(y_train)[0]:
         from sklearn.utils.class_weight import compute_sample_weight
         settings["sample_weight"] = compute_sample_weight("balanced", y_train)
-        st.session_state.all_the_process += """
-# Balance classes: rows of rare classes count more in training
-from sklearn.utils.class_weight import compute_sample_weight
-sample_weight = compute_sample_weight("balanced", y_train)   # passed to model.fit(..., sample_weight=sample_weight)
-\n """
     automl = AutoML()
     model = add_training_preprocessing(automl)
     # A Pipeline passes the search settings to its last step (the AutoML search) as "model__<setting>"
@@ -392,17 +394,23 @@ def display_model_building_options(X_train: pd.DataFrame | None, y_train: pd.Ser
                             help="Gives the rows of smaller classes more weight in training (scikit-learn's 'balanced' weights), "
                                  "so the model doesn't ignore them. Nothing is added to or removed from the data.")
 
-        # Block training until the split data is clean, and tell the user why
-        n_dup = count_duplicate_rows()
-        if n_dup:
-            st.checkbox(f"Train with duplicate rows ({n_dup} rows are exact copies of another row)", value=False, key='allow_duplicates',
-                        help="Duplicate rows can be genuine (e.g. two records with the same details). Note: copies of the same row "
-                             "may end up in both the train and test sets, which can make the test score look better than it really is.")
+        # Repeated rows: explained, not blocked. Look-alike rows were kept in one set at the split, so rows that
+        # match across sets can only come from a column deleted later (e.g. a name that was the only difference)
+        within, across = repeated_rows_summary()
+        if within:
+            st.info(f"**Repeated rows:** {within:,} training rows repeat another training row. That's fine if they are "
+                    "different records that look alike. If they are the same record saved twice, remove them in "
+                    "**Exploratory Data Analysis → Remove Duplicate Rows**.")
+        if across:
+            st.info(f"**Rows in two sets:** {across:,} validation/test rows are identical to a training row. This happens when "
+                    "a column deleted after the split was the only difference between them (for example a name). If they "
+                    "are different records, the score is fair; if they are copies of the same record, the score is too optimistic.")
+
+        # Block training until the data is ready, and tell the user why
         training_problems = find_training_problems()
         if training_problems:
             st.warning("**Training is disabled** until these issues are fixed:\n\n"
-                       + "\n".join(f"- {problem}" for problem in training_problems)
-                       + "\n\nAfter fixing them, please **split the data again**.")
+                       + "\n".join(f"- {problem}" for problem in training_problems))
         if not model_labels:
             st.info("Please select at least one model type in **Models to Try**.")
 

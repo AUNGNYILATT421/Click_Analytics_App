@@ -16,21 +16,24 @@ def can_undo(at: AppTest) -> bool:
 
 
 def test_undo_restores_the_data_and_steps() -> None:
-    raw = titanic_like()
-    at = new_app(raw)
+    at = new_app(titanic_like())
+    split(at, "Survived")
+    train_rows = at.session_state["df"].copy()
     delete_columns(at, ["PassengerId", "Name"])
     checkbox(at, "Delete Rows").check().run()
-    at.text_input(key="rows_to_delete").input("0, 1, 2").run()
+    # The training rows keep their original row labels (shuffled by the split), so delete three that are in them
+    at.text_input(key="rows_to_delete").input(", ".join(map(str, train_rows.index[:3]))).run()
     at.button(key="delete_rows_apply").click().run()     # changes the data in place
     assert len(at.session_state["recipe"]) == 2 and "Deleted columns" in sidebar_text(at)
     at.button(key="undo_last_step").click().run()
-    assert len(at.session_state["df"]) == len(raw) and len(at.session_state["recipe"]) == 1
+    assert len(at.session_state["df"]) == len(train_rows) and len(at.session_state["recipe"]) == 1
     at.button(key="undo_last_step").click().run()
-    assert at.session_state["df"].equals(raw) and at.session_state["recipe"] == [] and not can_undo(at)
+    assert at.session_state["df"].equals(train_rows) and at.session_state["recipe"] == [] and not can_undo(at)
 
 
 def test_at_most_five_steps_can_be_undone() -> None:
     at = new_app(titanic_like())
+    split(at, "Survived")
     for col in ["PassengerId", "Name", "Cabin", "SibSp", "Parch", "Fare", "Embarked"]:
         delete_columns(at, [col])
     undone = 0
@@ -40,13 +43,18 @@ def test_at_most_five_steps_can_be_undone() -> None:
     assert undone == 5 and len(at.session_state["recipe"]) == 2
 
 
-def test_undo_after_a_split_discards_the_split() -> None:
+def test_steps_after_the_split_reach_the_test_rows_and_undo_stops_at_the_split() -> None:
     at = new_app(load_breast_cancer(as_frame=True).frame)
-    delete_columns(at, ["mean radius"])
     split(at, "target")
+    delete_columns(at, ["mean radius"])
     assert at.session_state["X_train"] is not None
     at.button(key="undo_last_step").click().run()
-    assert at.session_state["X_train"] is None and any("changed since it was split" in w.value for w in at.warning)
+    assert not can_undo(at)     # undo stops at the split: the copies from before it held the test rows too
+    delete_columns(at, ["mean texture"])
+    assert "mean texture" not in at.session_state["X_test"].columns     # replayed on the test rows
+    at.button(key="undo_last_step").click().run()
+    assert "mean texture" in at.session_state["X_test"].columns
+    assert len(at.session_state["X_train"]) == len(at.session_state["df"])  # df holds the training rows only
 
 
 def test_data_check_names_common_problems() -> None:
@@ -80,6 +88,10 @@ def test_imbalanced_classes_are_flagged() -> None:
 def test_workflow_guide_follows_the_data() -> None:
     at = new_app(titanic_like())
     guide = [m.value for m in at.sidebar.markdown if m.value.startswith("1. ")][0].split("\n")
-    assert "✓ Load data" in guide[0] and "○ Handle missing values" in guide[2]
+    assert "✓ Load data" in guide[0] and "○ Split the data" in guide[2]
+    assert any("split the data" in i.value for i in at.sidebar.info)
+    split(at, "Survived")
+    guide = [m.value for m in at.sidebar.markdown if m.value.startswith("1. ")][0].split("\n")
+    assert "✓ Split the data" in guide[2] and "○ Handle missing values" in guide[4]
     assert any("handle missing values" in i.value for i in at.sidebar.info)
     assert not errors(at)

@@ -38,5 +38,5 @@ def test_every_download_builds_its_file_when_clicked(trained_titanic: TrainedApp
     monkeypatch.setattr(streamlit, "session_state", NoSessionState())
     files = {key: build() for key, build in builders.items()}
     assert all(isinstance(data, bytes) and data for data in files.values())
-    assert zipfile.ZipFile(io.BytesIO(files["save_project"])).namelist() == ["project.json", "data.parquet"]
+    assert zipfile.ZipFile(io.BytesIO(files["save_project"])).namelist() == ["project.json", "data.parquet", "split_data.parquet"]   # the app was split, so the split is saved too
     assert joblib.load(io.BytesIO(files["save_model"]))["format"] == "click-analytics-model"

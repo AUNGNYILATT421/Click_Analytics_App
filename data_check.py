@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from utils import short_list
+from collections.abc import Sequence
 from typing import NamedTuple
 
 SAMPLE_ROWS = 100_000      # large data is checked on a random sample
@@ -27,15 +28,16 @@ def _sample(df: pd.DataFrame) -> pd.DataFrame:
     return df.sample(SAMPLE_ROWS, random_state=42) if len(df) > SAMPLE_ROWS else df
 
 
-def find_data_issues(df: pd.DataFrame) -> list[DataIssue]:
-    s = _sample(df)
-    n = len(s)
-    issues: list[DataIssue] = []
-    if n == 0:
-        return issues
-    nunique = s.nunique(dropna=True)
-    text = [c for c in s.columns if not pd.api.types.is_numeric_dtype(s[c]) and not pd.api.types.is_bool_dtype(s[c])]
+def _text_columns(s: pd.DataFrame) -> list[str]:
+    return [c for c in s.columns if not pd.api.types.is_numeric_dtype(s[c]) and not pd.api.types.is_bool_dtype(s[c])]
 
+
+def identifier_columns(df: pd.DataFrame) -> list[str]:
+    # Columns with a different value on every row that look like an ID: text (e.g. a UUID or a name),
+    # a counter 1, 2, 3, ..., or a name such as "id" / "customer id"
+    s = _sample(df)
+    nunique = s.nunique(dropna=True)
+    text = _text_columns(s)
     ids = []
     for c in s.columns:
         col = s[c].dropna()
@@ -45,6 +47,26 @@ def find_data_issues(df: pd.DataFrame) -> list[DataIssue]:
         is_counter = pd.api.types.is_integer_dtype(col) and (col.sort_values().diff().dropna() == 1).all()
         if c in text or is_counter or name == "id" or name.endswith(" id") or name.startswith("id "):
             ids.append(c)
+    return ids
+
+
+def row_keys(df: pd.DataFrame, ignore: Sequence[str] = ()) -> pd.Series:
+    # Returns one number per row (same row labels as df), computed from the row's values without the `ignore` columns.
+    # Rows with the same values get the same number, so `row_keys(df, ids).duplicated()` finds rows that repeat another
+    # row apart from their ID. (Hashing: a different pair of rows getting the same number is astronomically unlikely.)
+    return pd.util.hash_pandas_object(df.drop(columns=[c for c in ignore if c in df.columns]), index=False)
+
+
+def find_data_issues(df: pd.DataFrame) -> list[DataIssue]:
+    s = _sample(df)
+    n = len(s)
+    issues: list[DataIssue] = []
+    if n == 0:
+        return issues
+    nunique = s.nunique(dropna=True)
+    text = _text_columns(s)
+
+    ids = identifier_columns(df)
     if ids:
         issues.append(DataIssue("Identifier columns", ids, "Every value is different, like a row number, name or ID. Models can't learn from "
                        "these and may memorise them instead: delete them in **Delete Columns**."))
@@ -64,10 +86,13 @@ def find_data_issues(df: pd.DataFrame) -> list[DataIssue]:
         issues.append(DataIssue("Mostly empty columns", mostly_empty, "More than half of the values are missing: filling them would "
                        "mostly invent data, so consider dropping these columns in **Missing Values**."))
 
-    dup = int(df.duplicated().sum()) if len(df) <= SAMPLE_ROWS else int(s.duplicated().sum())
+    # Compared without the ID columns: two entries of the same record usually differ only in their generated ID
+    dup = int(row_keys(df if len(df) <= SAMPLE_ROWS else s, ids).duplicated().sum())
     if dup:
-        issues.append(DataIssue("Duplicate rows", [], f"{dup:,} rows{' in the sample' if len(df) > SAMPLE_ROWS else ''} are exact copies of another row: "
-                       "check them in **Show Duplicate Rows**."))
+        apart = f" apart from {short_list([str(c) for c in ids])}" if ids else ""
+        issues.append(DataIssue("Repeated rows", [], f"{dup:,} rows{' in the sample' if len(df) > SAMPLE_ROWS else ''} repeat another row{apart}. "
+                       "If they are the same record saved twice, tick **Remove repeated rows** when splitting; "
+                       "if they are different records that look alike, leave it unticked."))
     return issues
 
 

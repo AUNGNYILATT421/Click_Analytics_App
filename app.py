@@ -10,7 +10,7 @@ from data_loading import load_data
 from scaling_functions import display_scaling_options
 from transformation_functions import display_transformation_options
 from feature_engineering import extract_feature, transform_feature, select_feature, show_dataframe
-from data_splitting import split_data, discard_split_if_data_changed
+from data_splitting import split_data, update_split_sets
 from model_building import *
 import eda_module
 from missing_values_handler import handle_missing_values
@@ -73,13 +73,24 @@ if st.session_state.df is None:
                                          help="A CSV or Excel file, or a project saved with Save Project (.zip).")
         if uploaded_file:
             if uploaded_file.name.lower().endswith(".zip"):
-                # A saved project: the data plus the recorded steps (split and train again after opening)
+                # A saved project: the data, the recorded steps and the split (train again after opening)
                 try:
-                    df, schema, recipe = load_project(uploaded_file)
-                    st.session_state['input_schema'], st.session_state['recipe'] = schema, recipe
-                    st.session_state.df = df
-                    st.session_state['project_message'] = (f"Project opened: {len(df):,} rows × {df.shape[1]:,} columns and "
-                                                           f"{len(recipe)} recorded steps. Split the data and train a model to continue.")
+                    project = load_project(uploaded_file)
+                    ss = st.session_state
+                    ss['input_schema'], ss['recipe'], ss['split'] = project.input_schema, project.recipe, project.split
+                    ss.df = project.df
+                    if project.split is not None:
+                        # Show the split's own choices in the Data Splitting section (these widgets are drawn later
+                        # in this run, so their values can still be set here)
+                        settings = project.split["settings"]
+                        ss['target'], ss['sets'], ss['remove_repeats'] = settings["target"], settings["sets"], settings["remove_repeats"]
+                        if settings["sets"] == "Train and Test":
+                            ss['train_size'] = settings["train_size"]
+                        else:
+                            ss['train_size_3'], ss['val_size'] = settings["train_size"], settings["val_size"]
+                    next_step = "Split the data" if project.split is None else "The split is restored: train a model"
+                    ss['project_message'] = (f"Project opened: {len(project.df):,} rows × {project.df.shape[1]:,} columns and "
+                                             f"{len(project.recipe)} recorded steps. {next_step} to continue.")
                 except ProjectError as e:
                     st.error(f"This project can't be opened: {e}.")
             else:
@@ -146,51 +157,61 @@ if st.session_state.df is not None:
     if message:
         st.success(message)
 
-    # Common data problems, in plain language
+    # Common data problems, in plain language (all rows before the split, the training rows after it)
     show_data_check(df)
 
-    # Call to the EDA module function
-    eda_module.show_eda(df)
-
-
-    # Missing Values
-    handle_missing_values(df)
-
-
-    # Encoding
-    handle_categorical_data(st, df)
-
-
-    # Scaling
-    new_line()
-    st.markdown("### Scaling", unsafe_allow_html=True)
-    new_line()
-    with st.expander("Show Scaling"):
-        new_line()
-
-        # Scaling Methods
-        display_scaling_options(st, df)
-
-
-    # Data Transformation
-    display_transformation_options(st, df)
-
-
-    
-    # Feature Engineering
-    new_line()
-    st.markdown("### Feature Engineering", unsafe_allow_html=True)
-    new_line()
-    with st.expander("Show Feature Engineering"):
-        df = extract_feature(df)
-        df = transform_feature(df)
-        df = select_feature(df)
-        show_dataframe(df)
-
-
-    # Data Splitting
+    # Data Splitting comes BEFORE any preparation: every preparation step below learns only from the training rows,
+    # and the validation/test rows are prepared later by replaying those steps (data_splitting.update_split_sets)
     split_data(df)
-    discard_split_if_data_changed()
+    df = st.session_state.df        # after a split made in this run, df holds the training rows only
+    is_split = st.session_state.get('split') is not None
+
+    if not is_split:
+        st.info("**Split the data first.** Exploring and preparing the data come after the split, so that they only "
+                "learn from the training rows. The test rows stay unseen, which keeps the test score honest.")
+    else:
+        st.caption("The sections below show and change the **training rows only**.")
+
+        # Call to the EDA module function
+        eda_module.show_eda(df)
+
+
+        # Missing Values
+        handle_missing_values(df)
+
+
+        # Encoding
+        handle_categorical_data(st, df)
+
+
+        # Scaling
+        new_line()
+        st.markdown("### Scaling", unsafe_allow_html=True)
+        new_line()
+        with st.expander("Show Scaling"):
+            new_line()
+
+            # Scaling Methods
+            display_scaling_options(st, df)
+
+
+        # Data Transformation
+        display_transformation_options(st, df)
+
+
+
+        # Feature Engineering
+        new_line()
+        st.markdown("### Feature Engineering", unsafe_allow_html=True)
+        new_line()
+        with st.expander("Show Feature Engineering"):
+            df = extract_feature(df)
+            df = transform_feature(df)
+            df = select_feature(df)
+            show_dataframe(df)
+
+    # After the preparation sections, so steps applied in this run reach the validation/test rows before training
+    update_split_sets()
 
     # Building the model
     from model_building import *
@@ -223,12 +244,6 @@ if st.session_state.df is not None:
                 # Predictions
                 if st.session_state["split_sets"] == "Train, Validation, and Test":
                         
-                        st.session_state.all_the_process += f"""
-# Predictions
-y_pred_train = model.predict(X_train)
-y_pred_val = model.predict(X_val)
-y_pred_test = model.predict(X_test)
-\n """
                         y_pred_train = model.predict(X_train)
                         st.session_state.y_pred_train = y_pred_train
                         y_pred_val = model.predict(X_val)
@@ -239,11 +254,6 @@ y_pred_test = model.predict(X_test)
 
                 elif st.session_state["split_sets"] == "Train and Test":
                     
-                    st.session_state.all_the_process += f"""
-# Predictions 
-y_pred_train = model.predict(X_train)
-y_pred_test = model.predict(X_test)
-\n """  
                     
                     y_pred_train = model.predict(X_train)
                     st.session_state.y_pred_train = y_pred_train
@@ -281,13 +291,6 @@ y_pred_test = model.predict(X_test)
 
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - Accuracy 
-from sklearn.metrics import accuracy_score
-print("Accuracy Score on Train Set: ", accuracy_score(y_train, y_pred_train))
-print("Accuracy Score on Validation Set: ", accuracy_score(y_val, y_pred_val))
-print("Accuracy Score on Test Set: ", accuracy_score(y_test, y_pred_test))
-\n """
                                     from sklearn.metrics import accuracy_score
                                     train_acc = accuracy_score(y_train, y_pred_train)
                                     val_acc = accuracy_score(y_val, y_pred_val)
@@ -298,12 +301,6 @@ print("Accuracy Score on Test Set: ", accuracy_score(y_test, y_pred_test))
 
 
                                 else:
-                                    st.session_state.all_the_process += f"""
-# Evaluation - Accuracy
-from sklearn.metrics import accuracy_score
-print("Accuracy Score on Train Set: ", accuracy_score(y_train, y_pred_train))
-print("Accuracy Score on Test Set: ", accuracy_score(y_test, y_pred_test))
-\n """
 
                                     from sklearn.metrics import accuracy_score
                                     train_acc = accuracy_score(y_train, y_pred_train)
@@ -321,13 +318,6 @@ print("Accuracy Score on Test Set: ", accuracy_score(y_test, y_pred_test))
 
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - Precision
-from sklearn.metrics import precision_score
-print("Precision Score on Train Set: ", precision_score(y_train, y_pred_train, average='{average}'))
-print("Precision Score on Validation Set: ", precision_score(y_val, y_pred_val, average='{average}'))
-print("Precision Score on Test Set: ", precision_score(y_test, y_pred_test, average='{average}'))
-\n """
                                     from sklearn.metrics import precision_score
                                     train_prec = precision_score(y_train, y_pred_train, average=average)
                                     val_prec = precision_score(y_val, y_pred_val, average=average)
@@ -337,12 +327,6 @@ print("Precision Score on Test Set: ", precision_score(y_test, y_pred_test, aver
                                     st.session_state['metrics_df'] = metrics_df
                                     
                                 else:
-                                    st.session_state.all_the_process += f"""
-# Evaluation - Precision
-from sklearn.metrics import precision_score
-print("Precision Score on Train Set: ", precision_score(y_train, y_pred_train, average='{average}'))
-print("Precision Score on Test Set: ", precision_score(y_test, y_pred_test, average='{average}'))
-\n """
                                     from sklearn.metrics import precision_score
                                     train_prec = precision_score(y_train, y_pred_train, average=average)
                                     test_prec = precision_score(y_test, y_pred_test, average=average)
@@ -359,13 +343,6 @@ print("Precision Score on Test Set: ", precision_score(y_test, y_pred_test, aver
                             
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - Recall
-from sklearn.metrics import recall_score
-print("Recall Score on Train Set: ", recall_score(y_train, y_pred_train, average='{average}'))
-print("Recall Score on Validation Set: ", recall_score(y_val, y_pred_val, average='{average}'))
-print("Recall Score on Test Set: ", recall_score(y_test, y_pred_test, average='{average}'))
-\n """
                                     from sklearn.metrics import recall_score
                                     train_rec = recall_score(y_train, y_pred_train, average=average)
                                     val_rec = recall_score(y_val, y_pred_val, average=average)
@@ -375,12 +352,6 @@ print("Recall Score on Test Set: ", recall_score(y_test, y_pred_test, average='{
                                     st.session_state['metrics_df'] = metrics_df
 
                                 else:
-                                    st.session_state.all_the_process += f"""
-# Evaluation - Recall
-from sklearn.metrics import recall_score
-print("Recall Score on Train Set: ", recall_score(y_train, y_pred_train, average='{average}'))
-print("Recall Score on Test Set: ", recall_score(y_test, y_pred_test, average='{average}'))
-\n """
                                     from sklearn.metrics import recall_score
                                     train_rec = recall_score(y_train, y_pred_train, average=average)
                                     test_rec = recall_score(y_test, y_pred_test, average=average)
@@ -397,13 +368,6 @@ print("Recall Score on Test Set: ", recall_score(y_test, y_pred_test, average='{
                             
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - F1 Score
-from sklearn.metrics import f1_score
-print("F1 Score on Train Set: ", f1_score(y_train, y_pred_train, average='{average}'))
-print("F1 Score on Validation Set: ", f1_score(y_val, y_pred_val, average='{average}'))
-print("F1 Score on Test Set: ", f1_score(y_test, y_pred_test, average='{average}'))
-\n """
                                     from sklearn.metrics import f1_score
                                     train_f1 = f1_score(y_train, y_pred_train, average=average)
                                     val_f1 = f1_score(y_val, y_pred_val, average=average)
@@ -413,12 +377,6 @@ print("F1 Score on Test Set: ", f1_score(y_test, y_pred_test, average='{average}
                                     st.session_state['metrics_df'] = metrics_df
 
                                 else:
-                                    st.session_state.all_the_process += f"""
-# Evaluation - F1 Score
-from sklearn.metrics import f1_score
-print("F1 Score on Train Set: ", f1_score(y_train, y_pred_train, average='{average}'))
-print("F1 Score on Test Set: ", f1_score(y_test, y_pred_test, average='{average}'))
-\n """
                                     from sklearn.metrics import f1_score
                                     train_f1 = f1_score(y_train, y_pred_train, average=average)
                                     test_f1 = f1_score(y_test, y_pred_test, average=average)
@@ -435,14 +393,6 @@ print("F1 Score on Test Set: ", f1_score(y_test, y_pred_test, average='{average}
                             
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - AUC Score
-from sklearn.metrics import roc_auc_score
-# AUC uses predicted probabilities (for more than two classes: multi_class="ovr")
-print("AUC Score on Train Set: ", roc_auc_score(y_train, model.predict_proba(X_train)[:, 1]))
-print("AUC Score on Validation Set: ", roc_auc_score(y_val, model.predict_proba(X_val)[:, 1]))
-print("AUC Score on Test Set: ", roc_auc_score(y_test, model.predict_proba(X_test)[:, 1]))
-\n """
                                     from sklearn.metrics import roc_auc_score
                                     train_auc = auc_score(model, X_train, y_train)
                                     val_auc = auc_score(model, X_val, y_val)
@@ -452,13 +402,6 @@ print("AUC Score on Test Set: ", roc_auc_score(y_test, model.predict_proba(X_tes
                                     st.session_state['metrics_df'] = metrics_df
 
                                 else:
-                                    st.session_state.all_the_process += f"""
-# Evaluation - AUC Score
-from sklearn.metrics import roc_auc_score
-# AUC uses predicted probabilities (for more than two classes: multi_class="ovr")
-print("AUC Score on Train Set: ", roc_auc_score(y_train, model.predict_proba(X_train)[:, 1]))
-print("AUC Score on Test Set: ", roc_auc_score(y_test, model.predict_proba(X_test)[:, 1]))
-\n """
                                     from sklearn.metrics import roc_auc_score
                                     train_auc = auc_score(model, X_train, y_train)
                                     test_auc = auc_score(model, X_test, y_test)
@@ -475,13 +418,6 @@ print("AUC Score on Test Set: ", roc_auc_score(y_test, model.predict_proba(X_tes
                             
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - MAE
-from sklearn.metrics import mean_absolute_error
-print("MAE on Train Set: ", mean_absolute_error(y_train, y_pred_train))
-print("MAE on Validation Set: ", mean_absolute_error(y_val, y_pred_val))
-print("MAE on Test Set: ", mean_absolute_error(y_test, y_pred_test))
-\n """
                                     from sklearn.metrics import mean_absolute_error
                                     train_mae = mean_absolute_error(y_train, y_pred_train)
                                     val_mae = mean_absolute_error(y_val, y_pred_val)
@@ -491,12 +427,6 @@ print("MAE on Test Set: ", mean_absolute_error(y_test, y_pred_test))
                                     st.session_state['metrics_df'] = metrics_df
 
                                 else:
-                                    st.session_state.all_the_process += f"""
-# Evaluation - MAE
-from sklearn.metrics import mean_absolute_error
-print("MAE on Train Set: ", mean_absolute_error(y_train, y_pred_train))
-print("MAE on Test Set: ", mean_absolute_error(y_test, y_pred_test))
-\n """
                                     from sklearn.metrics import mean_absolute_error
                                     train_mae = mean_absolute_error(y_train, y_pred_train)
                                     test_mae = mean_absolute_error(y_test, y_pred_test)
@@ -514,13 +444,6 @@ print("MAE on Test Set: ", mean_absolute_error(y_test, y_pred_test))
                             
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - MSE
-from sklearn.metrics import mean_squared_error
-print("MSE on Train Set: ", mean_squared_error(y_train, y_pred_train))
-print("MSE on Validation Set: ", mean_squared_error(y_val, y_pred_val))
-print("MSE on Test Set: ", mean_squared_error(y_test, y_pred_test))
-\n """
                                     from sklearn.metrics import mean_squared_error
                                     train_mse = mean_squared_error(y_train, y_pred_train)
                                     val_mse = mean_squared_error(y_val, y_pred_val)
@@ -531,12 +454,6 @@ print("MSE on Test Set: ", mean_squared_error(y_test, y_pred_test))
 
                                 else:
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - MSE
-from sklearn.metrics import mean_squared_error
-print("MSE on Train Set: ", mean_squared_error(y_train, y_pred_train))
-print("MSE on Test Set: ", mean_squared_error(y_test, y_pred_test))
-\n """
                                     from sklearn.metrics import mean_squared_error
                                     train_mse = mean_squared_error(y_train, y_pred_train)
                                     test_mse = mean_squared_error(y_test, y_pred_test)
@@ -553,13 +470,6 @@ print("MSE on Test Set: ", mean_squared_error(y_test, y_pred_test))
                             
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - RMSE
-from sklearn.metrics import mean_squared_error
-print("RMSE on Train Set: ", np.sqrt(mean_squared_error(y_train, y_pred_train)))
-print("RMSE on Validation Set: ", np.sqrt(mean_squared_error(y_val, y_pred_val)))
-print("RMSE on Test Set: ", np.sqrt(mean_squared_error(y_test, y_pred_test)))
-\n """
                                     from sklearn.metrics import mean_squared_error
                                     train_rmse = np.sqrt(mean_squared_error(y_train, y_pred_train))
                                     val_rmse = np.sqrt(mean_squared_error(y_val, y_pred_val))
@@ -570,12 +480,6 @@ print("RMSE on Test Set: ", np.sqrt(mean_squared_error(y_test, y_pred_test)))
 
                                 else:
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - RMSE
-from sklearn.metrics import mean_squared_error
-print("RMSE on Train Set: ", np.sqrt(mean_squared_error(y_train, y_pred_train)))
-print("RMSE on Test Set: ", np.sqrt(mean_squared_error(y_test, y_pred_test)))
-\n """
                                     from sklearn.metrics import mean_squared_error
                                     train_rmse = np.sqrt(mean_squared_error(y_train, y_pred_train))
                                     test_rmse = np.sqrt(mean_squared_error(y_test, y_pred_test))
@@ -592,13 +496,6 @@ print("RMSE on Test Set: ", np.sqrt(mean_squared_error(y_test, y_pred_test)))
                             
                                 if st.session_state["split_sets"] == "Train, Validation, and Test":
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - R2 Score
-from sklearn.metrics import r2_score
-print("R2 Score on Train Set: ", r2_score(y_train, y_pred_train))
-print("R2 Score on Validation Set: ", r2_score(y_val, y_pred_val))
-print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
-\n """
                                     from sklearn.metrics import r2_score
                                     train_r2 = r2_score(y_train, y_pred_train)
                                     val_r2 = r2_score(y_val, y_pred_val)
@@ -609,12 +506,6 @@ print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
 
                                 else:
 
-                                    st.session_state.all_the_process += f"""
-# Evaluation - R2 Score
-from sklearn.metrics import r2_score
-print("R2 Score on Train Set: ", r2_score(y_train, y_pred_train))
-print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
-\n """
                                     from sklearn.metrics import r2_score
                                     train_r2 = r2_score(y_train, y_pred_train)
                                     test_r2 = r2_score(y_test, y_pred_test)
@@ -748,10 +639,10 @@ print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
 
     # Save the data and the recorded steps to continue later (built only when clicked)
     # The file is built when clicked, outside the page run where session state isn't available: pass the values now
-    project = (st.session_state.df, st.session_state['input_schema'], list(st.session_state['recipe']))
+    project = (st.session_state.df, st.session_state['input_schema'], list(st.session_state['recipe']), st.session_state.get('split'))
     col4.download_button("Save Project", lambda: project_bytes(*project),
                          "click_analytics_project.zip", key='save_project', use_container_width=True,
-                         help="Saves the data and the recorded steps. Open it later with Upload File. The trained model isn't saved: split and train again.")
+                         help="Saves the data, the recorded steps and the split. Open it later with Upload File. The trained model isn't saved: train again.")
 
 
     if col3.button("Reset App", use_container_width=True):

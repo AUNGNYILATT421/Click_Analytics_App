@@ -137,12 +137,6 @@ def display_scaling_options(st: ModuleType, df: pd.DataFrame) -> None:
     
                     # Standard Scaling
                     if scaling == "Standard Scaling":
-                        st.session_state.all_the_process += f"""
-# Standard Scaling
-from sklearn.preprocessing import StandardScaler
-scaler = StandardScaler()
-df[{scale_feat}] = pd.DataFrame(scaler.fit_transform(df[{scale_feat}]), columns=df[{scale_feat}].columns, index=df.index)
-\n """
                         from sklearn.preprocessing import StandardScaler
                         scaler = StandardScaler()
                         df[scale_feat] = pd.DataFrame(scaler.fit_transform(df[scale_feat]), columns=df[scale_feat].columns, index=df.index)
@@ -152,12 +146,6 @@ df[{scale_feat}] = pd.DataFrame(scaler.fit_transform(df[{scale_feat}]), columns=
     
                     # MinMax Scaling
                     elif scaling == "MinMax Scaling":
-                        st.session_state.all_the_process += f"""
-# MinMax Scaling
-from sklearn.preprocessing import MinMaxScaler
-scaler = MinMaxScaler()
-df[{scale_feat}] = pd.DataFrame(scaler.fit_transform(df[{scale_feat}]), columns=df[{scale_feat}].columns, index=df.index)
-\n """
                         from sklearn.preprocessing import MinMaxScaler
                         scaler = MinMaxScaler()
                         df[scale_feat] = pd.DataFrame(scaler.fit_transform(df[scale_feat]), columns=df[scale_feat].columns, index=df.index)
@@ -167,12 +155,6 @@ df[{scale_feat}] = pd.DataFrame(scaler.fit_transform(df[{scale_feat}]), columns=
     
                     # Robust Scaling
                     elif scaling == "Robust Scaling":
-                        st.session_state.all_the_process += f"""
-# Robust Scaling
-from sklearn.preprocessing import RobustScaler
-scaler = RobustScaler()
-df[{scale_feat}] = pd.DataFrame(scaler.fit_transform(df[{scale_feat}]), columns=df[{scale_feat}].columns, index=df.index)
-\n """
                         from sklearn.preprocessing import RobustScaler
                         scaler = RobustScaler()
                         df[scale_feat] = pd.DataFrame(scaler.fit_transform(df[scale_feat]), columns=df[scale_feat].columns, index=df.index)

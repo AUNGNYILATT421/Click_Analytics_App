@@ -28,15 +28,17 @@ def guide_steps() -> list[GuideStep]:
     ss = st.session_state
     df = ss.get('df')
     loaded = df is not None
+    is_split = loaded and ss.get('split') is not None     # preparation happens after the split (training rows only)
     trained = bool(ss.get('trained_model_bool')) and ss.get('trained_model') is not None
     metrics = ss.get('metrics_df')
     return [
         GuideStep("Load data", "Getting Started", loaded),
-        GuideStep("Check and explore", "Data Check, Exploratory Data Analysis", None),
-        GuideStep("Handle missing values", "Missing Values", loaded and _no_missing(df)),
+        GuideStep("Check the data", "Data Check", None),
+        GuideStep("Split the data", "Data Splitting", is_split),
+        GuideStep("Explore the training rows", "Exploratory Data Analysis", None),
+        GuideStep("Handle missing values", "Missing Values", is_split and _no_missing(df)),
         GuideStep("Prepare features", "Encoding, Scaling, Transformation, Feature Engineering",
-                  loaded and all(pd.api.types.is_numeric_dtype(t) or pd.api.types.is_bool_dtype(t) for t in df.dtypes)),
-        GuideStep("Split the data", "Data Splitting", ss.get('X_train') is not None),
+                  is_split and all(pd.api.types.is_numeric_dtype(t) or pd.api.types.is_bool_dtype(t) for t in df.dtypes)),
         GuideStep("Train a model", "Building the Model", trained),
         GuideStep("Evaluate it", "Evaluation", trained and metrics is not None and not metrics.empty),
         GuideStep("Predict new data", "Prediction", None),

@@ -5,7 +5,7 @@ from typing import Literal
 import plotly.express as px
 from utils import new_line
 from progress_bar import progress_bar
-from recipe import record_step
+from recipe import record_step, blank_mask   # blank_mask lives in recipe.py, which replays it on validation/test rows
 
 def fill_mean_median(df: pd.DataFrame, features: list[str], stat: Literal["mean", "median"]) -> tuple[list[str], list[str]]:
     # Returns (numeric columns filled with the mean/median, text columns filled with the mode)
@@ -27,13 +27,6 @@ def fill_mean_median(df: pd.DataFrame, features: list[str], stat: Literal["mean"
     record_step({"op": "fill", "values": values, "label": f"Filled missing values with the {stat} (text columns: mode) in {list(values)}"})
 
     return num_cols, cat_cols
-
-def blank_mask(s: pd.Series) -> pd.Series:
-    # Returns a True/False Series with the same rows as s
-    # True for text values that are empty or contain only spaces
-    if not (pd.api.types.is_object_dtype(s.dtype) or pd.api.types.is_string_dtype(s.dtype)):
-        return pd.Series(False, index=s.index)
-    return s.apply(lambda v: isinstance(v, str) and v.strip() == "")
 
 def format_row_ranges(rows: list[int]) -> str:
     # [5, 17, 18, 19, 42] -> "5, 17-19, 42" (the format Delete Rows accepts)
@@ -69,11 +62,6 @@ def handle_missing_values(df: pd.DataFrame) -> None:
                 if blank_cols:
                     col1, col2, col3 = st.columns([1, 0.7, 1])
                     if col2.button("Convert to Missing", use_container_width=True, key='blank_apply'):
-                        st.session_state.all_the_process += f"""
-# Treat Blank Text as Missing
-for col in {blank_cols}:
-    df.loc[df[col].apply(lambda v: isinstance(v, str) and v.strip() == ""), col] = np.nan
-\n """
                         progress_bar()
                         converted = 0
                         for col in blank_cols:
@@ -155,6 +143,10 @@ for col in {blank_cols}:
 
         with col2:
             strategy = st.selectbox("Select Missing Values Strategy", ["Select", "Drop Rows", "Drop Columns", "Fill with Mean", "Fill with Median", "Fill with Mode (Most Frequent)", "Fill with ffill, bfill"], help="Select Missing Values Strategy")
+        if strategy == "Fill with ffill, bfill":
+            # The split keeps each set in the original row order, but rows of the other sets are skipped
+            st.caption("Forward/backward fill copies the value of the row above (or below). It suits data in time order. "
+                       "Each set is filled on its own, so a training row is never filled from a test row.")
 
 
         if fill_feat and strategy != "Select":
@@ -180,15 +172,10 @@ for col in {blank_cols}:
                 # Changes are made in place so the rest of the page sees them in this run
                 fill_feat = list(dict.fromkeys(fill_feat))
                 if strategy == "Drop Rows":
-                    st.session_state.all_the_process += f"""
-# Drop Rows
-df.dropna(subset={fill_feat}, inplace=True)
-df.reset_index(drop=True, inplace=True)
-\n """
                     n_before = len(df)
                     df.dropna(subset=fill_feat, inplace=True)
                     df.reset_index(drop=True, inplace=True)
-                    record_step({"op": "rows", "label": f"Dropped rows with missing values in {list(fill_feat)} (training data only)"})
+                    record_step({"op": "drop_missing", "columns": list(fill_feat), "label": f"Dropped rows with missing values in {list(fill_feat)}"})
                     st.session_state['df'] = df
                     st.success(f"**{n_before - len(df)}** rows with missing values in **`{fill_feat}`** have been dropped. **{len(df)}** rows remain.")
 
@@ -196,10 +183,6 @@ df.reset_index(drop=True, inplace=True)
                 # Drop Columns (only the selected columns that actually have missing values)
                 elif strategy == "Drop Columns":
                     drop_cols = [c for c in fill_feat if df[c].isnull().any()]
-                    st.session_state.all_the_process += f"""
-# Drop Columns
-df.drop(columns={drop_cols}, inplace=True)
-\n """
                     df.drop(columns=drop_cols, inplace=True)
                     record_step({"op": "drop_columns", "columns": list(drop_cols), "label": f"Dropped columns with missing values {list(drop_cols)}"})
                     st.session_state['df'] = df
@@ -214,12 +197,6 @@ df.drop(columns={drop_cols}, inplace=True)
                     stat = "mean" if strategy == "Fill with Mean" else "median"
                     num_cols, cat_cols = fill_mean_median(df, fill_feat, stat)
 
-                    st.session_state.all_the_process += f"""
-# Fill with {stat.capitalize()} (numeric) and Mode (non-numeric)
-df[{num_cols}] = df[{num_cols}].fillna(df[{num_cols}].{stat}())
-for col in {cat_cols}:
-    df[col] = df[col].fillna(df[col].mode().iloc[0])
-\n """
                     st.session_state['df'] = df
 
                     if num_cols:
@@ -230,12 +207,6 @@ for col in {cat_cols}:
 
                 # Fill with Mode
                 elif strategy == "Fill with Mode (Most Frequent)":
-                    st.session_state.all_the_process += f"""
-# Fill with Mode
-from sklearn.impute import SimpleImputer
-imputer = SimpleImputer(strategy='most_frequent')
-df[{fill_feat}] = imputer.fit_transform(df[{fill_feat}])
-\n """
                     from sklearn.impute import SimpleImputer
                     imputer = SimpleImputer(strategy='most_frequent')
                     df[fill_feat] = imputer.fit_transform(df[fill_feat])
@@ -247,12 +218,8 @@ df[{fill_feat}] = imputer.fit_transform(df[{fill_feat}])
 
                 # Fill with ffill, bfill
                 elif strategy == "Fill with ffill, bfill":
-                    st.session_state.all_the_process += f"""
-# Fill with ffill, bfill
-df[{fill_feat}] = df[{fill_feat}].ffill().bfill()
-\n """
                     df[fill_feat] = df[fill_feat].ffill().bfill()
-                    record_step({"op": "ffill_bfill", "label": f"Forward/backward filled {list(fill_feat)} (training data only)"})
+                    record_step({"op": "ffill_bfill", "columns": list(fill_feat), "label": f"Forward/backward filled {list(fill_feat)}"})
                     st.session_state['df'] = df
                     st.success(f"The Columns **`{fill_feat}`** have been filled with ffill, bfill.")
         
