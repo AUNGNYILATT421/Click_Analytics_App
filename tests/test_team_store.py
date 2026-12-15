@@ -138,3 +138,14 @@ def test_a_team_is_kept_if_its_files_cant_be_deleted(store, fake, team):
     with pytest.raises(StoreError, match="Nothing was deleted"):
         broken.delete_team(team["id"], OWNER)
     assert store.role(team["id"], OWNER) == "owner" and len(fake.files) == 1   # team and file still there
+
+
+def test_a_member_must_leave_before_creating_a_team(store: TeamStore) -> None:
+    team = store.create_team("First", "lead@example.com")               # no team yet: allowed
+    store.create_team("Second", "lead@example.com")                     # already an owner: allowed
+    store.add_member(team["id"], "lead@example.com", "member@example.com")
+    with pytest.raises(NotAllowed, match="Leave every team"):
+        store.create_team("Mine", "Member@Example.com")
+    assert [t["name"] for t in store.teams_for("member@example.com")] == ["First"]
+    store.leave_team(team["id"], "member@example.com")
+    assert store.create_team("Mine", "member@example.com")["name"] == "Mine"

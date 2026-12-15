@@ -39,6 +39,12 @@ def _email(value):
     return str(value or "").strip().lower()
 
 
+def may_create_team(teams: list[dict]) -> bool:
+    # teams: the person's teams with their "role" in each (TeamStore.teams_for).
+    # Only someone without a team, or who already owns one, may create a team; a member has to leave first
+    return not teams or any(t["role"] == "owner" for t in teams)
+
+
 def _team_file(team_id, item):
     # Every file of a team lives under "<team id>/". Checking it means a project or model of another team
     # can't be loaded through this team, even if the record passed in were wrong.
@@ -114,6 +120,8 @@ class TeamStore:
         name = str(name or "").strip()
         if not 1 <= len(name) <= 60:
             raise StoreError("A team name needs 1 to 60 characters.")
+        if not may_create_team(self.teams_for(owner_email)):
+            raise NotAllowed("Team members can't create a team. Leave every team you're a member of first.")
         # One database function creates the team and its owner together, so a team can never be left without an owner
         response = self._request("POST", "/rest/v1/rpc/create_team", json={"team_name": name, "owner": _email(owner_email)})
         if response.status_code >= 400:

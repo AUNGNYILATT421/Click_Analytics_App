@@ -63,7 +63,7 @@ def test_downloaded_model_predicts_raw_data_outside_the_app(trained_titanic, tmp
 
     os.environ["BUNDLE"] = str(bundle)
     bt = AppTest.from_function(make_bundle, default_timeout=120)
-    for key in ("trained_model", "X_train", "recipe", "input_schema", "target_variable", "problem_type"):
+    for key in ("trained_model", "X_train", "recipe", "input_schema", "y_train", "trained_settings"):
         bt.session_state[key] = at.session_state[key]
     bt.run()
     assert not errors(bt) and bundle.stat().st_size > 0

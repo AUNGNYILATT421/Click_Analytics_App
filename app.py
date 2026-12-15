@@ -23,6 +23,8 @@ from guide import show_guide
 from project_file import project_bytes, load_project, ProjectError
 from login import require_login, show_account
 from teams_ui import show_teams
+from team_projects import show_open_project, show_save_project
+from team_models import show_use_model, show_save_model
 
 # Set configuration and initialize state
 set_page_config()
@@ -115,6 +117,10 @@ if st.session_state.df is None:
                 st.session_state.df = df
             except Exception as e:
                 st.error(f"Error loading the URL: {e}")
+
+    # The current team's saved projects and models
+    show_open_project(user, team)
+    show_use_model(user, team)
     
     
 # Dataframe
@@ -257,14 +263,17 @@ y_pred_test = model.predict(X_test)
                     y_pred_test = model.predict(X_test)
                     st.session_state.y_pred_test = y_pred_test
 
+            # What the model was really trained as, not the Problem Type dropdown: that can be changed after training
+            trained_type = st.session_state['trained_settings'][2]
+
             # Choose Evaluation Metric
-            if st.session_state['problem_type'] == "Classification":
+            if trained_type == "Classification":
                 evaluation_metric = st.multiselect("Evaluation Metric", ["Accuracy", "Precision", "Recall", "F1 Score", "AUC Score"], key='evaluation_metric')
 
                 # 0/1 targets use the usual binary scores; other targets average the score over all classes
                 average = 'binary' if set(pd.Series(y_train).unique()) <= {0, 1} else 'weighted'
 
-            elif st.session_state['problem_type'] == "Regression":
+            elif trained_type == "Regression":
                 evaluation_metric = st.multiselect("Evaluation Metric", ["Mean Absolute Error (MAE)", "Mean Squared Error (MSE)", "Root Mean Squared Error (RMSE)", "R2 Score"], key='evaluation_metric')
 
             
@@ -711,7 +720,7 @@ print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
                             
 
                     # Show Confusion Matrix as plot
-                    if st.session_state['problem_type'] == "Classification":
+                    if trained_type == "Classification":
                         # from sklearn.metrics import plot_confusion_matrix
                         from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
                         st.markdown("### Confusion Matrix")
@@ -760,6 +769,8 @@ print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
                          "click_analytics_project.zip", key='save_project', use_container_width=True,
                          help="Saves the data and the recorded steps. Open it later with Upload File. The trained model isn't saved: split and train again.")
 
+    show_save_project(user, team)
+    show_save_model(user, team)
 
     if col3.button("Reset App", use_container_width=True):
         new_line()
@@ -773,6 +784,8 @@ print("R2 Score on Test Set: ", r2_score(y_test, y_pred_test))
         if col2.button("Confirm Reset", use_container_width=True, key='reset'):
             st.session_state.df = None
             st.session_state.clear()
+            if team is not None:
+                st.session_state["select_team"] = team["id"]    # stay in the same team (teams_ui.show_teams)
             st.rerun()
 
     # The sidebar: the workflow guide, then the steps applied so far with Undo.

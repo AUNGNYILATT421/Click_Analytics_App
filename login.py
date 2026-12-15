@@ -1,5 +1,5 @@
 # login.py
-# Everyone must sign in with Google before using the app. Team features (coming next) need to know who each person is.
+# Everyone must sign in with Google before using the app. Team features need to know who each person is.
 #
 # How it works: Streamlit's built-in st.login() sends the user to Google, Google checks their identity and sends them back,
 # and Streamlit keeps a signed cookie so they stay signed in. The app then reads st.user (name, email).
@@ -69,7 +69,8 @@ def require_login():
         st.stop()
 
     st.write("Sign in with your Google account to continue. "
-             "Your name and email address are used only to show who you are and, later, to share work with your team.")
+             "Your name and email address are used only to show who you are and to share work with your team: "
+             "the members of your teams can see your email address.")
     left, middle, right = st.columns([1, 1.2, 1])
     middle.button("Sign in with Google", type="primary", use_container_width=True, on_click=st.login)
     st.stop()

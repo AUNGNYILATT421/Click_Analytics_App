@@ -5,6 +5,7 @@ import os
 import sys
 import warnings
 import logging
+from collections.abc import Iterator
 
 import numpy as np
 import pandas as pd
@@ -144,6 +145,16 @@ def trained_titanic():
 # Without this, the app tests would use the real Supabase project from .streamlit/secrets.toml.
 import team_store
 from fake_supabase import fake_store
+
+
+@pytest.fixture(scope="session", autouse=True)
+def never_the_real_storage() -> Iterator[None]:
+    # Fixtures shared by several tests (e.g. trained_titanic) are built before the per-test fake below is in place,
+    # so a fake is also installed for the whole test session
+    with pytest.MonkeyPatch.context() as patch:
+        store, _ = fake_store()
+        patch.setattr(team_store, "get_store", lambda: store)
+        yield
 
 
 @pytest.fixture(autouse=True)

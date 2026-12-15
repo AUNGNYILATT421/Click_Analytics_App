@@ -160,8 +160,9 @@ def model_bundle(model):
     from recipe import required_inputs
     ss = st.session_state
     schema, recipe, model_columns = ss.get('input_schema') or {}, list(ss.get('recipe', [])), list(ss['X_train'].columns)
-    target = ss.get('target_variable')
-    return {"format": "click-analytics-model", "version": 1, "model": model, "problem_type": ss.get('problem_type'),
+    # What the model was really trained on, not the Target and Problem Type dropdowns: those can be changed after training
+    target, problem_type = ss['y_train'].name, ss['trained_settings'][2]
+    return {"format": "click-analytics-model", "version": 1, "model": model, "problem_type": problem_type,
             "target": target, "model_columns": model_columns, "input_schema": schema, "recipe": recipe,
             "needed_inputs": [c for c in required_inputs(recipe, list(schema), [str(c) for c in model_columns]) if c != target]}
 
@@ -303,7 +304,8 @@ def plot_multiclass_roc(model, X_test, y_test):
 def show_permutation_importance(model, X_test, y_test):
     # Model-agnostic importance: how much the test score drops when one feature's values are shuffled
     from sklearn.inspection import permutation_importance
-    score_name = "accuracy" if st.session_state.get('problem_type') == "Classification" else "R2 score"
+    classification = st.session_state['trained_settings'][2] == "Classification"    # as trained, not the dropdown
+    score_name = "accuracy" if classification else "R2 score"
 
     new_line()
     st.markdown("### Feature Importance")
@@ -313,7 +315,7 @@ def show_permutation_importance(model, X_test, y_test):
     col1, col2, col3 = st.columns([1, 0.8, 1])
     if col2.button("Compute Feature Importance", use_container_width=True, key="perm_importance_apply"):
         with st.spinner("Computing feature importance..."):
-            scoring = "accuracy" if st.session_state.get('problem_type') == "Classification" else "r2"
+            scoring = "accuracy" if classification else "r2"
             result = permutation_importance(model, X_test, y_test, n_repeats=10, random_state=42, scoring=scoring)
         st.session_state['perm_importance'] = pd.DataFrame({"feature": X_test.columns.astype(str),
                                                             "mean": result.importances_mean,

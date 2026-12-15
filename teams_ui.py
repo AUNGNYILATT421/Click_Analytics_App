@@ -5,7 +5,7 @@
 
 import streamlit as st
 import team_store
-from team_store import StoreError
+from team_store import StoreError, may_create_team
 
 
 # Streamlit reruns this whole script on every click. Asking Supabase for the team list on every rerun would add
@@ -112,9 +112,12 @@ def show_teams(user):
             st.divider()
             return None
 
+        # The message always has a place, even when there is none: if elements above "Manage teams" came and went,
+        # Streamlit would see the panel as a new one and close it while the owner is typing in it
+        place = st.empty()
         message = st.session_state.pop("team_message", None)
         if message:
-            st.success(message)
+            place.success(message)
 
         ids = [t["id"] for t in teams]
         if ids:
@@ -132,7 +135,10 @@ def show_teams(user):
             try:
                 if team:
                     _manage(store, email, team)
-                _create(store, email)
+                if may_create_team(teams):
+                    _create(store, email)
+                else:
+                    st.caption("To create your own team, first leave every team you're a member of.")
             except StoreError as e:
                 st.warning(str(e))
             if st.button("Refresh", key="refresh_teams", use_container_width=True,

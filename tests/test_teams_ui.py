@@ -4,7 +4,7 @@
 from streamlit.testing.v1 import AppTest
 
 import team_store
-from conftest import APP, errors
+from conftest import APP, button, errors, new_app, titanic_like
 
 ME, OTHER = "tester@example.com", "other@example.com"
 
@@ -64,11 +64,12 @@ def test_a_member_sees_the_team_cannot_manage_it_and_can_leave(fake_team_storage
     fake_team_storage.add_member(team["id"], OTHER, ME)
     at = run_app()
     assert at.selectbox(key="team_id").options == ["Their Team"]   # no "(owner)"
-    assert not [b for b in at.button if b.key in ("add_member", "remove_member", "delete_team")]
+    assert not [b for b in at.button if b.key in ("add_member", "remove_member", "delete_team", "create_team")]
     assert at.button(key="leave_team").disabled                    # needs the confirmation tick first
     at.checkbox(key=f"confirm_leave_{team['id']}").check().run()
     at.button(key="leave_team").click().run()
     assert success(at) == ["You left Their Team."]
+    assert at.button(key="create_team")                            # without a team, creating one is possible again
     assert fake_team_storage.teams_for(ME) == []
 
 
@@ -100,3 +101,13 @@ def test_the_app_still_works_when_team_storage_is_unavailable(monkeypatch):
     assert not errors(at)
     assert any("isn't set up" in w.value for w in at.sidebar.warning)
     assert "Upload File" in [b.label for b in at.button]
+
+
+def test_reset_app_keeps_the_current_team(fake_team_storage):
+    fake_team_storage.create_team("Alpha", "tester@example.com")
+    second = fake_team_storage.create_team("Zulu", "tester@example.com")
+    at = new_app(titanic_like())
+    at.selectbox(key="team_id").select(second["id"]).run()
+    button(at, "Reset App").click().run()
+    at.button(key="reset").click().run()
+    assert at.session_state["df"] is None and at.selectbox(key="team_id").value == second["id"]
