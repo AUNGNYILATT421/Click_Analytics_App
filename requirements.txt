@@ -1,6 +1,9 @@
 # Exact versions tested together on Python 3.12 (local and Streamlit Cloud).
 # Upgrade deliberately: change a version, reinstall, and retest the app.
 streamlit==1.66.0
+# Needed by Streamlit's built-in Google sign-in (st.login): the packages of Streamlit's "auth" extra
+authlib==1.9.11
+httpx==0.29.0
 numpy==1.26.4
 # pyarrow 26+ needs NumPy 2 but doesn't declare it, so it must stay below 26 while numpy is 1.x
 pyarrow==25.0.1

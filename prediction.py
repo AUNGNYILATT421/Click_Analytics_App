@@ -1,8 +1,8 @@
-"""
-prediction.py
-Predict the target for one new row: the user enters the original column values, the recorded steps
-(recipe.py) prepare the row exactly like the training data, and the trained model predicts.
-"""
+# prediction.py
+# Predict the target for new rows, one at a time or from a file. For one row, the user enters the original column values, the recorded steps
+# (recipe.py) prepare the row exactly like the training data, and the trained model predicts.
+
+from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -87,14 +87,72 @@ def predict_frame(model: TrainedModel, prepared: pd.DataFrame, problem_type: Pro
     return out
 
 
-def show_prediction() -> None:
+def predict_one(model: Any, needed: list[str], schema: dict[str, dict], recipe: list[dict], model_columns: list[str], target: str,
+                from_target: list[str], problem_type: str, key_prefix: str = "predict_input") -> tuple[pd.DataFrame, Any] | None:
+    # A form for one new row. Used for the model trained in this session and for a team model (team_models.py).
+    # Returns (the prepared row, its prediction) in the run where Predict was clicked, otherwise None.
+    # key_prefix: starts the key of every field, so two models with the same column names don't share what was typed
+    st.write(f"Enter the values of one new row. They are prepared with exactly the same steps as the training data "
+             f"(using the values learned from it), then the trained model predicts **`{target}`**.")
+
+    # One field per original column the model needs; every field starts empty and must be filled
+    values = {}
+    columns = st.columns(2)
+    for i, col in enumerate(needed):
+        info, key, kind = schema[col], f"{key_prefix}_{col}", input_kind(col, schema, recipe)
+        # Columns that had no negative values in the data don't accept negative numbers
+        low = info.get("non_negative")
+        with columns[i % 2]:
+            if kind in ("category", "bool"):
+                values[col] = st.selectbox(str(col), info["options"], index=None, placeholder="Choose…", key=key)
+            elif kind == "int":
+                values[col] = st.number_input(str(col), value=None, step=1, format="%d", min_value=0 if low else None,
+                                              placeholder="Enter a whole number" + (" (0 or more)" if low else ""), key=key)
+            else:
+                values[col] = st.number_input(str(col), value=None, format="%.4f", min_value=0.0 if low else None,
+                                              placeholder="Enter a number" + (" (0 or more)" if low else ""), key=key)
+
+    empty = [col for col, value in values.items() if value is None]
+    prepared, problem = None, None
+    if from_target:
+        problem = (f"{'the feature' if len(from_target) == 1 else 'the features'} {short_list(from_target)} "
+                   f"{'is' if len(from_target) == 1 else 'are'} built from the target **`{target}`** itself, which isn't known for new data. "
+                   "This also means the model saw part of the answer during training: remove these features, then split and train again.")
+        st.warning(f"This row can't be predicted: {problem}")
+    elif empty:
+        st.info(f"Please fill in every field. Still empty: {short_list(empty)}.")
+    else:
+        prepared, problem = prepare_row(build_row(values, schema), recipe, model_columns)
+        if problem:
+            st.warning(f"This row can't be predicted: {problem}")
+
+    col1, col2, col3 = st.columns([1, 0.7, 1])
+    if not col2.button("Predict", type="primary", use_container_width=True, key="predict_apply", disabled=bool(empty or problem)):
+        return None
+    prediction = model.predict(prepared)[0]
+    if problem_type == "Classification":
+        st.success(f"Predicted **`{target}`**: **{prediction}**")
+        probabilities = pd.DataFrame({"Class": [str(c) for c in model.classes_],
+                                      "Probability": model.predict_proba(prepared)[0].round(4)})
+        st.dataframe(probabilities.sort_values("Probability", ascending=False), use_container_width=True, hide_index=True)
+    else:
+        st.success(f"Predicted **`{target}`**: **{float(prediction):,.4f}**")
+    changed = target_steps(recipe, target)
+    if changed:
+        st.info(f"Note: **`{target}`** itself was changed before training ({'; '.join(changed)}), "
+                "so the prediction is on that changed scale, not in the original units.")
+    return prepared, prediction
+
+
+def show_prediction():
     model = st.session_state.get('trained_model')
     X_train = st.session_state.get('X_train')
     schema = st.session_state.get('input_schema')
     if model is None or X_train is None or schema is None:
         return
 
-    target = st.session_state.get('target_variable')
+    # What the model was really trained on, not the Target and Problem Type dropdowns: those can be changed after training
+    target, problem_type = st.session_state['y_train'].name, st.session_state['trained_settings'][2]
     recipe = st.session_state.get('recipe', [])
     model_columns = list(X_train.columns)
     needed = [c for c in required_inputs(recipe, list(schema), [str(c) for c in model_columns]) if c != target]
@@ -108,58 +166,13 @@ def show_prediction() -> None:
     with st.expander("Predict on New Data"):
         one_tab, file_tab = st.tabs(["One row", "Many rows (file)"])
         with one_tab:
-            st.write(f"Enter the values of one new row. They are prepared with exactly the same steps as the training data "
-                     f"(using the values learned from it), then the trained model predicts **`{target}`**.")
-
-            # One field per original column the model needs; every field starts empty and must be filled
-            values = {}
-            columns = st.columns(2)
-            for i, col in enumerate(needed):
-                info, key, kind = schema[col], f"predict_input_{col}", input_kind(col, schema, recipe)
-                # Columns that had no negative values in the data don't accept negative numbers
-                low = info.get("non_negative")
-                with columns[i % 2]:
-                    if kind in ("category", "bool"):
-                        values[col] = st.selectbox(str(col), info["options"], index=None, placeholder="Choose…", key=key)
-                    elif kind == "int":
-                        values[col] = st.number_input(str(col), value=None, step=1, format="%d", min_value=0 if low else None,
-                                                      placeholder="Enter a whole number" + (" (0 or more)" if low else ""), key=key)
-                    else:
-                        values[col] = st.number_input(str(col), value=None, format="%.4f", min_value=0.0 if low else None,
-                                                      placeholder="Enter a number" + (" (0 or more)" if low else ""), key=key)
-
-            empty = [col for col, value in values.items() if value is None]
-            prepared, problem = None, None
-            if from_target:
-                problem = (f"{'the feature' if len(from_target) == 1 else 'the features'} {short_list(from_target)} "
-                           f"{'is' if len(from_target) == 1 else 'are'} built from the target **`{target}`** itself, which isn't known for new data. "
-                           "This also means the model saw part of the answer during training: remove these features, then split and train again.")
-                st.warning(f"This row can't be predicted: {problem}")
-            elif empty:
-                st.info(f"Please fill in every field. Still empty: {short_list(empty)}.")
-            else:
-                prepared, problem = prepare_row(build_row(values, schema), recipe, model_columns)
-                if problem:
-                    st.warning(f"This row can't be predicted: {problem}")
-
-            col1, col2, col3 = st.columns([1, 0.7, 1])
-            if col2.button("Predict", type="primary", use_container_width=True, key="predict_apply", disabled=bool(empty or problem)):
-                prediction = model.predict(prepared)[0]
-                if st.session_state.get('problem_type') == "Classification":
-                    st.success(f"Predicted **`{target}`**: **{prediction}**")
-                    probabilities = pd.DataFrame({"Class": [str(c) for c in model.classes_],
-                                                  "Probability": model.predict_proba(prepared)[0].round(4)})
-                    st.dataframe(probabilities.sort_values("Probability", ascending=False), use_container_width=True, hide_index=True)
-                else:
-                    st.success(f"Predicted **`{target}`**: **{float(prediction):,.4f}**")
-                changed = target_steps(recipe, target)
-                if changed:
-                    st.info(f"Note: **`{target}`** itself was changed before training ({'; '.join(changed)}), "
-                            "so the prediction is on that changed scale, not in the original units.")
-                show_explanation(model, prepared, X_train, recipe, schema, needed, prediction)
+            predicted = predict_one(model, needed, schema, recipe, model_columns, target, from_target, problem_type)
+            if predicted is not None:
+                prepared, prediction = predicted
+                show_explanation(model, prepared, X_train, recipe, schema, needed, problem_type, prediction)
 
         with file_tab:
-            predict_file(model, needed, schema, recipe, model_columns, target, from_target)
+            predict_file(model, needed, schema, recipe, model_columns, target, from_target, problem_type)
 
         # Show how the row is prepared, so the process is transparent
         if recipe:
@@ -184,9 +197,7 @@ def predict_table(df: pd.DataFrame, model: TrainedModel, needed: list[str], sche
     return pd.concat([out, df.drop(columns=[c for c in out.columns if c in df.columns])], axis=1), None
 
 
-def predict_file(model: TrainedModel, needed: list[str], schema: InputSchema, recipe: list[RecipeStep],
-                 model_columns: list[str], target: str, from_target: list[str]) -> None:
-    # from_target: model features built from the target itself (rows needing them can't be predicted)
+def predict_file(model, needed, schema, recipe, model_columns, target, from_target, problem_type):
     # Predict every row of an uploaded file; rows that can't be predicted get a reason instead of stopping the whole file
     st.write(f"Upload a CSV or Excel file of new rows. It needs the {len(needed)} columns the model uses ({short_list(needed, limit=8)}); other columns are kept but not used. "
              f"Every row is prepared with the same steps as the training data, then the model predicts **`{target}`**. "
@@ -216,7 +227,7 @@ def predict_file(model: TrainedModel, needed: list[str], schema: InputSchema, re
     run_key = (uploaded.file_id, id(model))
     col1, col2, col3 = st.columns([1, 0.7, 1])
     if col2.button("Predict File", type="primary", use_container_width=True, key="predict_file_apply"):
-        result, problem = predict_table(df, model, needed, schema, recipe, model_columns, st.session_state.get('problem_type'))
+        result, problem = predict_table(df, model, needed, schema, recipe, model_columns, problem_type)
         if problem:
             st.warning(f"The rows can't be predicted: {problem}")
             return
@@ -286,10 +297,8 @@ def explain_row(model: TrainedModel, prepared: pd.DataFrame, X_train: pd.DataFra
     return pd.DataFrame({"input": names, "effect": base - values}).sort_values("effect", key=abs, ascending=False)
 
 
-def show_explanation(model: TrainedModel, prepared: pd.DataFrame, X_train: pd.DataFrame, recipe: list[RecipeStep],
-                     schema: InputSchema, needed: list[str], prediction: object) -> None:
+def show_explanation(model, prepared, X_train, recipe, schema, needed, problem_type, prediction):
     import matplotlib.pyplot as plt
-    problem_type = st.session_state.get('problem_type')
     effects = explain_row(model, prepared, X_train, recipe, schema, needed, problem_type, prediction)
     if effects is None:
         return
