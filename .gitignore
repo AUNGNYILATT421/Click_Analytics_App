@@ -1,9 +1,11 @@
 .snapshots/
 .vscode/
 __pycache__/
+.claude/
 my_venv/
 .pytest_cache/
 senior_project_thesis/
+.streamlit/secrets.toml
 google_credentials/
 my_rules.txt
 STUDY_PLAN.md
