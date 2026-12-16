@@ -5,6 +5,7 @@
 import json
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import unquote
 
 import httpx
@@ -15,12 +16,12 @@ UNIQUE = {"team_members": ("team_id", "email"), "projects": ("team_id", "name")}
 
 
 class FakeSupabase:
-    def __init__(self):
+    def __init__(self) -> None:
         self.tables = {"teams": [], "team_members": [], "projects": [], "models": []}
         self.files = {}
         self.headers_seen = []
 
-    def _match(self, row, params):
+    def _match(self, row: dict[str, Any], params: dict[str, str]) -> bool:
         for col, cond in params.items():
             if col == "select":
                 continue
@@ -31,7 +32,8 @@ class FakeSupabase:
                 return False
         return True
 
-    def _insert(self, table, row):
+    def _insert(self, table: str, row: dict[str, Any]) -> dict[str, Any] | None:
+        # Returns the new row, or None if its name or email is already used (a real database answers 409)
         now = datetime.now(timezone.utc).isoformat()
         row = {"id": str(uuid.uuid4()), **row}
         row.setdefault("created_at", now)
@@ -46,7 +48,7 @@ class FakeSupabase:
         self.tables[table].append(row)
         return row
 
-    def __call__(self, request):
+    def __call__(self, request: httpx.Request) -> httpx.Response:
         self.headers_seen.append(dict(request.headers))
         path = unquote(request.url.path)
         params = dict(request.url.params)
@@ -96,6 +98,6 @@ class FakeSupabase:
         return httpx.Response(404)
 
 
-def fake_store(fake=None):
+def fake_store(fake: FakeSupabase | None = None) -> tuple[team_store.TeamStore, FakeSupabase]:
     fake = fake or FakeSupabase()
     return team_store.TeamStore("https://example.supabase.co", "sb_secret_test", transport=httpx.MockTransport(fake)), fake

@@ -14,8 +14,10 @@
 import re
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 import httpx
 import streamlit as st
+from schemas import ProblemType, Team, TeamMember, TeamModel, TeamProject, TeamRole, TeamRow
 
 BUCKET = "team-files"
 MAX_FILE_BYTES = 50 * 1024 * 1024        # Supabase's Free plan refuses files over 50 MB
@@ -35,17 +37,17 @@ class VersionConflict(StoreError):
     pass
 
 
-def _email(value):
+def _email(value: str | None) -> str:
     return str(value or "").strip().lower()
 
 
-def may_create_team(teams: list[dict]) -> bool:
+def may_create_team(teams: list[Team]) -> bool:
     # teams: the person's teams with their "role" in each (TeamStore.teams_for).
     # Only someone without a team, or who already owns one, may create a team; a member has to leave first
     return not teams or any(t["role"] == "owner" for t in teams)
 
 
-def _team_file(team_id, item):
+def _team_file(team_id: str, item: TeamProject | TeamModel) -> str:
     # Every file of a team lives under "<team id>/". Checking it means a project or model of another team
     # can't be loaded through this team, even if the record passed in were wrong.
     path = item["file_path"]
@@ -55,20 +57,23 @@ def _team_file(team_id, item):
 
 
 class TeamStore:
-    def __init__(self, url, key, transport=None):
+    def __init__(self, url: str, key: str, transport: httpx.BaseTransport | None = None) -> None:
         # transport lets the tests replace Supabase with an in-memory fake
         self.http = httpx.Client(base_url=url.rstrip("/"), headers={"apikey": key}, timeout=30, transport=transport)
 
     # Low-level requests ----------------------------------------------------------------------------------------
 
-    def _request(self, method, path, **kwargs):
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
             response = self.http.request(method, path, **kwargs)
         except httpx.HTTPError:
             raise StoreError("The team storage can't be reached right now. Check the internet connection and try again.")
         return response
 
-    def _rows(self, method, table, params=None, json=None):
+    def _rows(self, method: str, table: str, params: dict[str, str] | None = None,
+              json: dict[str, object] | None = None) -> list[Any]:
+        # params: the filter, e.g. {"email": "eq.a@b.com"}; json: the values to write. Returns the rows found or changed,
+        # each with the shape of its table (schemas.py); the public functions below say which one
         headers = {"Prefer": "return=representation"} if method in ("POST", "PATCH", "DELETE") else {}
         response = self._request(method, f"/rest/v1/{table}", params=params, json=json, headers=headers)
         if response.status_code == 409:
@@ -77,7 +82,7 @@ class TeamStore:
             raise StoreError(f"The team storage refused the request (error {response.status_code}).")
         return response.json() if response.content else []
 
-    def _upload(self, path, data, content_type):
+    def _upload(self, path: str, data: bytes, content_type: str) -> None:
         if len(data) > MAX_FILE_BYTES:
             raise StoreError(f"The file is {len(data) / 1e6:.0f} MB; team storage accepts files up to 50 MB.")
         response = self._request("POST", f"/storage/v1/object/{BUCKET}/{path}", content=data,
@@ -85,13 +90,13 @@ class TeamStore:
         if response.status_code >= 400:
             raise StoreError(f"The file couldn't be stored (error {response.status_code}).")
 
-    def _download(self, path):
+    def _download(self, path: str) -> bytes:
         response = self._request("GET", f"/storage/v1/object/{BUCKET}/{path}", timeout=120)
         if response.status_code >= 400:
             raise StoreError("The file couldn't be found in team storage.")
         return response.content
 
-    def _delete_files(self, paths, must_succeed=False):
+    def _delete_files(self, paths: list[str], must_succeed: bool = False) -> None:
         # Clean-up after a refused save may fail quietly (a stray file is harmless);
         # deleting a team must succeed, because afterwards nothing would point to the files any more
         if paths:
@@ -101,22 +106,22 @@ class TeamStore:
 
     # Teams and members ------------------------------------------------------------------------------------------
 
-    def role(self, team_id, email):
+    def role(self, team_id: str, email: str) -> TeamRole | None:
         # "owner", "member", or None if this person isn't in the team
         rows = self._rows("GET", "team_members", {"team_id": f"eq.{team_id}", "email": f"eq.{_email(email)}"})
         return rows[0]["role"] if rows else None
 
-    def _require_member(self, team_id, email):
+    def _require_member(self, team_id: str, email: str) -> TeamRole:
         role = self.role(team_id, email)
         if role is None:
             raise NotAllowed("You're not a member of this team.")
         return role
 
-    def _require_owner(self, team_id, email):
+    def _require_owner(self, team_id: str, email: str) -> None:
         if self._require_member(team_id, email) != "owner":
             raise NotAllowed("Only the team's owner can do that.")
 
-    def create_team(self, name, owner_email):
+    def create_team(self, name: str, owner_email: str) -> TeamRow:
         name = str(name or "").strip()
         if not 1 <= len(name) <= 60:
             raise StoreError("A team name needs 1 to 60 characters.")
@@ -128,7 +133,7 @@ class TeamStore:
             raise StoreError(f"The team couldn't be created (error {response.status_code}).")
         return response.json()
 
-    def teams_for(self, email):
+    def teams_for(self, email: str) -> list[Team]:
         # The teams this person belongs to, each with their role in it, sorted by name
         memberships = self._rows("GET", "team_members", {"email": f"eq.{_email(email)}"})
         if not memberships:
@@ -137,12 +142,12 @@ class TeamStore:
         teams = self._rows("GET", "teams", {"id": f"in.({','.join(roles)})"})
         return sorted(({**t, "role": roles[t["id"]]} for t in teams), key=lambda t: t["name"].lower())
 
-    def members(self, team_id, email):
+    def members(self, team_id: str, email: str) -> list[TeamMember]:
         self._require_member(team_id, email)
         rows = self._rows("GET", "team_members", {"team_id": f"eq.{team_id}"})
         return sorted(rows, key=lambda m: (m["role"] != "owner", m["email"]))
 
-    def add_member(self, team_id, owner_email, new_email):
+    def add_member(self, team_id: str, owner_email: str, new_email: str) -> TeamMember:
         self._require_owner(team_id, owner_email)
         new_email = _email(new_email)
         if not EMAIL.match(new_email):
@@ -153,19 +158,19 @@ class TeamStore:
         except NameTaken:
             raise StoreError(f"{new_email} is already a member of this team.")
 
-    def remove_member(self, team_id, owner_email, email):
+    def remove_member(self, team_id: str, owner_email: str, email: str) -> None:
         self._require_owner(team_id, owner_email)
         email = _email(email)
         if self.role(team_id, email) == "owner":
             raise StoreError("The owner can't be removed from their own team.")
         self._rows("DELETE", "team_members", {"team_id": f"eq.{team_id}", "email": f"eq.{email}"})
 
-    def leave_team(self, team_id, email):
+    def leave_team(self, team_id: str, email: str) -> None:
         if self._require_member(team_id, email) == "owner":
             raise StoreError("The owner can't leave their own team. Delete the team instead.")
         self._rows("DELETE", "team_members", {"team_id": f"eq.{team_id}", "email": f"eq.{_email(email)}"})
 
-    def delete_team(self, team_id, owner_email):
+    def delete_team(self, team_id: str, owner_email: str) -> None:
         # Files first, then the team. Deleting the team row also deletes its members, projects and models
         # (on delete cascade), but Storage files aren't rows: if the team went first and the file deletion failed,
         # the files would stay in storage with nothing pointing to them, using space nobody could free.
@@ -178,12 +183,12 @@ class TeamStore:
 
     # Projects ---------------------------------------------------------------------------------------------------
 
-    def projects(self, team_id, email):
+    def projects(self, team_id: str, email: str) -> list[TeamProject]:
         self._require_member(team_id, email)
         rows = self._rows("GET", "projects", {"team_id": f"eq.{team_id}"})
         return sorted(rows, key=lambda p: p["updated_at"], reverse=True)
 
-    def save_new_project(self, team_id, email, name, data):
+    def save_new_project(self, team_id: str, email: str, name: str, data: bytes) -> TeamProject:
         self._require_member(team_id, email)
         name = str(name or "").strip()
         if not 1 <= len(name) <= 80:
@@ -199,7 +204,7 @@ class TeamStore:
             self._delete_files([path])        # don't leave a file behind that no project points to
             raise
 
-    def overwrite_project(self, team_id, email, project, data):
+    def overwrite_project(self, team_id: str, email: str, project: TeamProject, data: bytes) -> TeamProject:
         # Saves a new version, but only if nobody else saved this project since it was opened (project["version"]).
         # The new file goes to a new path first; the old file is deleted only after the database accepted the save,
         # so a failure half-way never destroys the version that was there.
@@ -221,18 +226,19 @@ class TeamStore:
         self._delete_files([old_path])
         return updated[0]
 
-    def load_project(self, team_id, email, project):
+    def load_project(self, team_id: str, email: str, project: TeamProject) -> bytes:
         self._require_member(team_id, email)
         return self._download(_team_file(team_id, project))
 
     # Models -----------------------------------------------------------------------------------------------------
 
-    def models(self, team_id, email):
+    def models(self, team_id: str, email: str) -> list[TeamModel]:
         self._require_member(team_id, email)
         rows = self._rows("GET", "models", {"team_id": f"eq.{team_id}"})
         return sorted(rows, key=lambda m: m["trained_at"], reverse=True)
 
-    def save_model(self, team_id, email, name, data, problem_type, target, metric=None, score=None, project_name=None):
+    def save_model(self, team_id: str, email: str, name: str, data: bytes, problem_type: ProblemType, target: str,
+                   metric: str | None = None, score: float | None = None, project_name: str | None = None) -> TeamModel:
         # data must be a model bundle the server itself created (model_building.model_bytes), never an uploaded file:
         # loading a .pkl can run code, so only files this server wrote may ever be loaded back
         self._require_member(team_id, email)
@@ -251,13 +257,13 @@ class TeamStore:
             self._delete_files([path])
             raise
 
-    def load_model(self, team_id, email, model):
+    def load_model(self, team_id: str, email: str, model: TeamModel) -> bytes:
         self._require_member(team_id, email)
         return self._download(_team_file(team_id, model))
 
 
 @st.cache_resource
-def get_store():
+def get_store() -> TeamStore:
     # One connection for the whole server, shared by all sessions (httpx reuses it across requests and threads)
     settings = st.secrets.get("supabase", {})
     if not settings.get("url") or not settings.get("key"):

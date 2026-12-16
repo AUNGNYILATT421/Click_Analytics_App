@@ -10,7 +10,7 @@ this server wrote itself (model_building.model_bytes), kept in the private team 
 import io
 import logging
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import joblib
 import streamlit as st
@@ -19,30 +19,14 @@ import team_store
 from model_building import model_bundle, model_bytes
 from prediction import predict_file, predict_one
 from recipe import feature_sources
-from team_projects import Team, User
+from schemas import ModelBundle, Team, TeamModel, User
 from team_store import StoreError
-
-
-class TeamModel(TypedDict):
-    # One row of the "models" table (supabase_setup.sql): describes a saved model, the file itself is in Storage
-    id: str
-    team_id: str
-    name: str
-    project_name: str | None    # the team project that was open when the model was saved
-    problem_type: str           # "Classification" or "Regression"
-    target: str                 # the column the model predicts
-    metric: str | None          # what the model was optimised for, e.g. "Accuracy"
-    score: float | None         # its best validation score for that metric (not the test score)
-    file_path: str
-    size_bytes: int
-    trained_by: str
-    trained_at: str             # ISO date and time
 
 
 class OpenedModel(TypedDict):
     # st.session_state['team_model']: the team model in use on the start page
     record: TeamModel
-    bundle: dict[str, Any]      # the contents of the file, see model_building.model_bundle
+    bundle: ModelBundle         # the contents of the file
 
 
 def _describe(model: TeamModel) -> str:

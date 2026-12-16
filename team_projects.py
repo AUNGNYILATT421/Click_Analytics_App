@@ -7,41 +7,13 @@ team_store.py does the storage and checks every permission; project_file.py read
 import io
 from collections.abc import Callable
 from datetime import datetime
-from typing import TypedDict
 
 import streamlit as st
 
 import team_store
 from project_file import ProjectError, load_project, project_bytes
+from schemas import Team, TeamProject, User
 from team_store import StoreError
-
-
-class User(TypedDict):
-    # The signed-in person (login.current_user)
-    email: str
-    name: str
-
-
-class Team(TypedDict):
-    # The team chosen in the sidebar (teams_ui.show_teams); the database row has more columns, these are the ones used
-    id: str
-    name: str
-    role: str               # "owner" or "member": both may open and save projects
-
-
-class TeamProject(TypedDict):
-    # One row of the "projects" table (supabase_setup.sql): describes a saved project, the file itself is in Storage.
-    # st.session_state['team_project'] holds the row of the project that is open now
-    id: str
-    team_id: str
-    name: str
-    file_path: str
-    size_bytes: int
-    version: int            # goes up by one on every save; an older number means a teammate saved in between
-    created_by: str
-    created_at: str
-    updated_by: str
-    updated_at: str         # ISO date and time
 
 
 def _describe(project: TeamProject) -> str:

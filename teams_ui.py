@@ -3,9 +3,12 @@
 # (the owner adds and removes members or deletes the team; a member can leave).
 # All the work is done by team_store.py, which also checks every permission; this file only shows it.
 
+from collections.abc import Callable
+from typing import Any
 import streamlit as st
 import team_store
-from team_store import StoreError, may_create_team
+from schemas import Team, TeamMember, User
+from team_store import StoreError, TeamStore, may_create_team
 
 
 # Streamlit reruns this whole script on every click. Asking Supabase for the team list on every rerun would add
@@ -13,21 +16,21 @@ from team_store import StoreError, may_create_team
 # a team change or when the user presses Refresh. A stale list can't give anyone extra rights:
 # team_store checks membership again on every action.
 
-def _teams(store, email):
+def _teams(store: TeamStore, email: str) -> list[Team]:
     if st.session_state.get("teams") is None:
         st.session_state["teams"] = store.teams_for(email)
         st.session_state["team_members"] = {}
     return st.session_state["teams"]
 
 
-def _members(store, team_id, email):
+def _members(store: TeamStore, team_id: str, email: str) -> list[TeamMember]:
     cache = st.session_state.setdefault("team_members", {})
     if team_id not in cache:
         cache[team_id] = store.members(team_id, email)
     return cache[team_id]
 
 
-def _done(message, select=None):
+def _done(message: str, select: str | None = None) -> None:
     # After any change: remember the message, reload the lists on the next run, and rerun to show the new state
     st.session_state["team_message"] = message
     st.session_state["teams"] = None
@@ -36,7 +39,8 @@ def _done(message, select=None):
     st.rerun()
 
 
-def _act(action, message, select=None, clear=None):
+def _act(action: Callable[[], Any], message: str, select: Callable[[Any], str] | None = None, clear: str | None = None) -> None:
+    # select: turns the action's result into the id of the team to switch to; clear: the session key that empties a text box
     # Runs one team action; a refused action is shown as an error instead of crashing the page,
     # and the text the user typed is kept so they can correct it (it is cleared only after success)
     try:
@@ -49,13 +53,13 @@ def _act(action, message, select=None, clear=None):
     _done(message, select(result) if select else None)
 
 
-def current_team():
+def current_team() -> Team | None:
     # The team chosen in the sidebar (with the user's "role" in it), or None. Used by the next steps.
     teams = st.session_state.get("teams") or []
     return next((t for t in teams if t["id"] == st.session_state.get("team_id")), None)
 
 
-def _manage(store, email, team):
+def _manage(store: TeamStore, email: str, team: Team) -> None:
     owner = team["role"] == "owner"
     members = _members(store, team["id"], email)
     st.markdown(f"**Members of {team['name']}**")
@@ -89,7 +93,7 @@ def _manage(store, email, team):
     st.divider()
 
 
-def _create(store, email):
+def _create(store: TeamStore, email: str) -> None:
     if st.session_state.pop("clear_team_name", False):
         st.session_state["new_team_name"] = ""
     name = st.text_input("Create a new team", key="new_team_name", placeholder="Team name", max_chars=60,
@@ -99,7 +103,7 @@ def _create(store, email):
              select=lambda team: team["id"], clear="clear_team_name")
 
 
-def show_teams(user):
+def show_teams(user: User) -> Team | None:
     email = user["email"]
     with st.sidebar:
         st.markdown("**Team**")

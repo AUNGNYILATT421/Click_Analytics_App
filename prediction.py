@@ -2,8 +2,6 @@
 # Predict the target for new rows, one at a time or from a file. For one row, the user enters the original column values, the recorded steps
 # (recipe.py) prepare the row exactly like the training data, and the trained model predicts.
 
-from typing import Any
-
 import pandas as pd
 import streamlit as st
 from collections.abc import Callable, Sequence
@@ -87,8 +85,9 @@ def predict_frame(model: TrainedModel, prepared: pd.DataFrame, problem_type: Pro
     return out
 
 
-def predict_one(model: Any, needed: list[str], schema: dict[str, dict], recipe: list[dict], model_columns: list[str], target: str,
-                from_target: list[str], problem_type: str, key_prefix: str = "predict_input") -> tuple[pd.DataFrame, Any] | None:
+def predict_one(model: TrainedModel, needed: list[str], schema: InputSchema, recipe: list[RecipeStep], model_columns: list[str],
+                target: str, from_target: list[str], problem_type: ProblemType,
+                key_prefix: str = "predict_input") -> tuple[pd.DataFrame, object] | None:
     # A form for one new row. Used for the model trained in this session and for a team model (team_models.py).
     # Returns (the prepared row, its prediction) in the run where Predict was clicked, otherwise None.
     # key_prefix: starts the key of every field, so two models with the same column names don't share what was typed
@@ -144,7 +143,7 @@ def predict_one(model: Any, needed: list[str], schema: dict[str, dict], recipe: 
     return prepared, prediction
 
 
-def show_prediction():
+def show_prediction() -> None:
     model = st.session_state.get('trained_model')
     X_train = st.session_state.get('X_train')
     schema = st.session_state.get('input_schema')
@@ -197,7 +196,9 @@ def predict_table(df: pd.DataFrame, model: TrainedModel, needed: list[str], sche
     return pd.concat([out, df.drop(columns=[c for c in out.columns if c in df.columns])], axis=1), None
 
 
-def predict_file(model, needed, schema, recipe, model_columns, target, from_target, problem_type):
+def predict_file(model: TrainedModel, needed: list[str], schema: InputSchema, recipe: list[RecipeStep], model_columns: list[str],
+                 target: str, from_target: list[str], problem_type: ProblemType) -> None:
+    # needed: the original columns the file must have; from_target: features built from the target (these can't be predicted)
     # Predict every row of an uploaded file; rows that can't be predicted get a reason instead of stopping the whole file
     st.write(f"Upload a CSV or Excel file of new rows. It needs the {len(needed)} columns the model uses ({short_list(needed, limit=8)}); other columns are kept but not used. "
              f"Every row is prepared with the same steps as the training data, then the model predicts **`{target}`**. "
@@ -268,8 +269,9 @@ def typical_values(X_train: pd.DataFrame) -> dict[str, object]:
     return typical
 
 
-def explain_row(model: TrainedModel, prepared: pd.DataFrame, X_train: pd.DataFrame, recipe: list[RecipeStep], schema: InputSchema,
-                needed: list[str], problem_type: ProblemType | None, prediction: object) -> pd.DataFrame | None:
+def explain_row(model: TrainedModel, prepared: pd.DataFrame, X_train: pd.DataFrame, 
+                recipe: list[RecipeStep], schema: InputSchema, needed: list[str], 
+                problem_type: ProblemType | None, prediction: object) -> pd.DataFrame | None:
     # prediction: the predicted class label or number. Returns columns "input" and "effect", or None if nothing to explain
     # For each input the user entered: how much the prediction changes when that input (and every feature built from it)
     # is replaced by a typical training value. One small batch prediction: one row per input.
@@ -297,7 +299,9 @@ def explain_row(model: TrainedModel, prepared: pd.DataFrame, X_train: pd.DataFra
     return pd.DataFrame({"input": names, "effect": base - values}).sort_values("effect", key=abs, ascending=False)
 
 
-def show_explanation(model, prepared, X_train, recipe, schema, needed, problem_type, prediction):
+def show_explanation(model: TrainedModel, prepared: pd.DataFrame, X_train: pd.DataFrame, recipe: list[RecipeStep],
+                     schema: InputSchema, needed: list[str], problem_type: ProblemType, prediction: object) -> None:
+    # prepared: the one prepared row; prediction: the class label or number predicted for it
     import matplotlib.pyplot as plt
     effects = explain_row(model, prepared, X_train, recipe, schema, needed, problem_type, prediction)
     if effects is None:

@@ -137,3 +137,62 @@ class ModelBundle(TypedDict):
     recipe: list[RecipeStep]        # every preparation step, replayed on new rows
     needed_inputs: list[str]        # the original columns a new row must have
     packages: NotRequired[dict[str, str]]   # package -> version used; added only when the file is written (model_bytes)
+
+
+# ---- Team use: sign-in, teams, shared projects and models (login.py, team_store.py, teams_ui.py, team_projects.py, team_models.py)
+# Apart from User, each shape is a row of a database table (supabase_setup.sql). Dates are ISO text, e.g. "2026-12-15T10:30:00+00:00".
+
+TeamRole = Literal["owner", "member"]
+
+class User(TypedDict):
+    # The signed-in person (login.current_user)
+    email: str
+    name: str
+
+class TeamRow(TypedDict):
+    # One row of the "teams" table
+    id: str
+    name: str
+    owner_email: str
+    created_at: str
+
+class Team(TeamRow):
+    # A team as one person sees it: its row plus that person's role in it (TeamStore.teams_for)
+    role: TeamRole
+
+class TeamMember(TypedDict):
+    # One row of the "team_members" table: one person in one team
+    team_id: str
+    email: str
+    role: TeamRole
+    added_by: str
+    added_at: str
+
+class TeamProject(TypedDict):
+    # One row of the "projects" table (supabase_setup.sql): describes a saved project, the file itself is in Storage.
+    # st.session_state['team_project'] holds the row of the project that is open now
+    id: str
+    team_id: str
+    name: str
+    file_path: str
+    size_bytes: int
+    version: int            # goes up by one on every save; an older number means a teammate saved in between
+    created_by: str
+    created_at: str
+    updated_by: str
+    updated_at: str         # ISO date and time
+
+class TeamModel(TypedDict):
+    # One row of the "models" table (supabase_setup.sql): describes a saved model, the file itself is in Storage
+    id: str
+    team_id: str
+    name: str
+    project_name: str | None    # the team project that was open when the model was saved
+    problem_type: ProblemType
+    target: str                 # the column the model predicts
+    metric: str | None          # what the model was optimised for, e.g. "Accuracy"
+    score: float | None         # its best validation score for that metric (not the test score)
+    file_path: str
+    size_bytes: int
+    trained_by: str
+    trained_at: str             # ISO date and time

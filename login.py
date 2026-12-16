@@ -8,6 +8,7 @@
 import os
 import sys
 import streamlit as st
+from schemas import User
 
 # Only the automated tests may skip Google: they run without a browser, so they can't sign in.
 # Both conditions are required, so the shortcut can't switch on in the deployed app by accident:
@@ -15,12 +16,12 @@ import streamlit as st
 TEST_USER_VARIABLE = "CLICK_ANALYTICS_TEST_USER"
 
 
-def _test_user():
+def _test_user() -> str | None:
     email = os.environ.get(TEST_USER_VARIABLE)
     return email if email and "pytest" in sys.modules else None
 
 
-def current_user():
+def current_user() -> User | None:
     # The signed-in person as {"email", "name"}, or None if nobody is signed in
     email = _test_user()
     if email:
@@ -34,7 +35,7 @@ def current_user():
     return {"email": str(st.user.get("email", "")).lower(), "name": st.user.get("name") or st.user.get("email")}
 
 
-def _login_configured():
+def _login_configured() -> bool:
     try:
         auth = st.secrets.get("auth", {})
     except Exception:          # no secrets file at all
@@ -42,7 +43,7 @@ def _login_configured():
     return all(auth.get(k) for k in ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url"))
 
 
-def require_login():
+def require_login() -> User:
     # Shows the sign-in page and stops the script if nobody is signed in; otherwise returns the user.
     # Nothing of the app below this call runs (or is even sent to the browser) for someone who isn't signed in.
     user = current_user()
@@ -76,7 +77,7 @@ def require_login():
     st.stop()
 
 
-def show_account(user):
+def show_account(user: User) -> None:
     # Who is signed in, at the top of the sidebar, with a way to sign out
     with st.sidebar:
         st.markdown(f"Signed in as **{user['name']}**")

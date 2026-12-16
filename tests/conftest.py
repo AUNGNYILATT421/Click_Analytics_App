@@ -28,6 +28,9 @@ os.chdir(ROOT)
 # login.py accepts this only while pytest is running; test_login.py removes it to check the sign-in page.
 os.environ["CLICK_ANALYTICS_TEST_USER"] = "tester@example.com"
 
+# The shared trained app (fixture trained_titanic): the app after preparing, splitting and training, and the raw data
+TrainedApp = tuple[AppTest, pd.DataFrame]
+
 
 def titanic_like(n: int = 600, seed: int = 0) -> pd.DataFrame:
     # Synthetic passenger data with the same kinds of problems as Titanic: IDs, names, text categories, missing values
@@ -150,6 +153,7 @@ def trained_titanic() -> TrainedApp:
 # Team storage: every test gets its own empty in-memory Supabase (tests/fake_supabase.py).
 # Without this, the app tests would use the real Supabase project from .streamlit/secrets.toml.
 import team_store
+from team_store import TeamStore
 from fake_supabase import fake_store
 
 
@@ -164,7 +168,7 @@ def never_the_real_storage() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def fake_team_storage(monkeypatch):
+def fake_team_storage(monkeypatch: pytest.MonkeyPatch) -> TeamStore:
     store, fake = fake_store()
     monkeypatch.setattr(team_store, "get_store", lambda: store)
     return store

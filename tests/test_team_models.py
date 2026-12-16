@@ -5,7 +5,7 @@ import pytest
 from sklearn.datasets import load_breast_cancer
 from streamlit.testing.v1 import AppTest
 
-from conftest import errors, new_app, split, train
+from conftest import TrainedApp, errors, new_app, split, train
 from model_building import model_bytes
 from recipe import required_inputs
 from team_store import TeamStore
@@ -65,7 +65,7 @@ def test_a_trained_model_is_saved_and_a_teammate_can_predict_with_it(fake_team_s
     assert start.session_state["df"] is None        # no training data was loaded
 
 
-def test_raw_rows_are_prepared_with_the_saved_steps(fake_team_storage: TeamStore, team_id: str, trained_titanic) -> None:
+def test_raw_rows_are_prepared_with_the_saved_steps(fake_team_storage: TeamStore, team_id: str, trained_titanic: TrainedApp) -> None:
     app, raw = trained_titanic
     row = fake_team_storage.save_model(team_id, FRIEND, "Titanic", titanic_model_file(app), "Classification", "Survived", "Accuracy", 0.8)
     at = new_app()
@@ -76,7 +76,7 @@ def test_raw_rows_are_prepared_with_the_saved_steps(fake_team_storage: TeamStore
     assert "wasn't in the training data" in result.loc[0, "Problem"] and result.loc[1:, "Problem"].isna().all()
 
 
-def test_a_removed_member_cant_open_a_model(fake_team_storage: TeamStore, trained_titanic) -> None:
+def test_a_removed_member_cant_open_a_model(fake_team_storage: TeamStore, trained_titanic: TrainedApp) -> None:
     team = fake_team_storage.create_team("Their Team", OTHER)
     fake_team_storage.add_member(team["id"], OTHER, ME)
     fake_team_storage.save_model(team["id"], OTHER, "Private", titanic_model_file(trained_titanic[0]), "Classification", "Survived")
@@ -88,7 +88,7 @@ def test_a_removed_member_cant_open_a_model(fake_team_storage: TeamStore, traine
     assert any("not a member" in w.value for w in at.warning)
 
 
-def test_switching_teams_puts_the_model_away(fake_team_storage: TeamStore, team_id: str, trained_titanic) -> None:
+def test_switching_teams_puts_the_model_away(fake_team_storage: TeamStore, team_id: str, trained_titanic: TrainedApp) -> None:
     second = fake_team_storage.create_team("Second Team", ME)
     data = titanic_model_file(trained_titanic[0])
     for team in (team_id, second["id"]):
@@ -128,7 +128,7 @@ def test_changing_the_dropdowns_after_training_doesnt_change_evaluation_or_predi
     assert not errors(at) and any("Confusion Matrix" in m.value for m in at.markdown)
 
 
-def test_one_row_is_predicted_with_a_team_model(fake_team_storage: TeamStore, team_id: str, trained_titanic) -> None:
+def test_one_row_is_predicted_with_a_team_model(fake_team_storage: TeamStore, team_id: str, trained_titanic: TrainedApp) -> None:
     app, raw = trained_titanic
     data = titanic_model_file(app)
     first, second = (fake_team_storage.save_model(team_id, FRIEND, name, data, "Classification", "Survived") for name in ("A", "B"))
