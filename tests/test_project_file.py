@@ -11,7 +11,7 @@ from conftest import new_app, prepare_titanic, titanic_like
 from project_file import ProjectError, load_project, project_bytes
 from recipe import prepare_rows
 from prediction import build_rows
-from schemas import InputSchema, RecipeStep
+from schemas import InputSchema, RecipeStep, WorkingData
 
 # The prepared project (fixture prepared): raw data, prepared data, input schema, recipe
 PreparedProject = tuple[pd.DataFrame, pd.DataFrame, InputSchema, list[RecipeStep]]
@@ -23,7 +23,7 @@ def prepared() -> PreparedProject:
     at = new_app(raw)
     prepare_titanic(at)
     ss = at.session_state
-    return raw, ss["df"], ss["input_schema"], ss["recipe"]
+    return raw, ss["working_data"].df, ss["working_data"].input_schema, ss["working_data"].recipe
 
 
 def test_project_round_trip(prepared: PreparedProject) -> None:
@@ -45,9 +45,9 @@ def test_opened_project_continues_in_the_app(prepared: PreparedProject) -> None:
     raw, df, schema, recipe = prepared
     df2, schema2, recipe2 = load_project(io.BytesIO(project_bytes(df, schema, recipe)))
     at = new_app()
-    at.session_state["df"], at.session_state["input_schema"], at.session_state["recipe"] = df2, schema2, recipe2
+    at.session_state["working_data"] = WorkingData(df2, schema2, recipe2)
     at.run()
-    assert not at.exception and len(at.session_state["recipe"]) == len(recipe)
+    assert not at.exception and len(at.session_state["working_data"].recipe) == len(recipe)
 
 
 def make_zip(files: dict[str, bytes | str]) -> io.BytesIO:

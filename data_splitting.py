@@ -7,6 +7,8 @@ from sklearn.model_selection import train_test_split
 from utils import short_list
 from data_check import near_leaks, NEAR_LEAK
 from recipe import record_step
+from schemas import DataSplit, Fingerprint, SetName, SplitPart
+from session_state import data_split, set_data_split, working_data
 
 def display_splitting_options(df: pd.DataFrame) -> tuple[str | None, str]:
     # Returns (target column, chosen split: "Select", "Train and Test" or "Train, Validation, and Test")
@@ -16,10 +18,8 @@ def display_splitting_options(df: pd.DataFrame) -> tuple[str | None, str]:
     col1, col2 = st.columns(2)
     with col1:
         target = st.selectbox("Select Target Variable", df.columns.tolist(), key='target', help="Target Variable is the variable that you want to predict.")
-        st.session_state['target_variable'] = target
     with col2:
         sets = st.selectbox("Select The Split Sets", ["Select", "Train and Test", "Train, Validation, and Test"], key='sets', help="Train Set is the data used to train the model. Validation Set is the data used to validate the model. Test Set is the data used to test the model.")
-        st.session_state['split_sets'] = sets
 
     # Warn (but don't remove) when a feature is almost identical to the target
     suspicious = near_leaks(df, target) if target is not None else []
@@ -39,13 +39,8 @@ def remove_target_leaks(df: pd.DataFrame, target: str) -> list[str]:
     corr = features.corrwith(df[target].astype(float))
     leaks = corr[np.isclose(corr.abs(), 1.0)].index.tolist()
     if leaks:
-        st.session_state.all_the_process += f"""
-# Remove features 100% correlated with the target
-df.drop(columns={leaks}, inplace=True)
-\n """
         df.drop(columns=leaks, inplace=True)
-        record_step({"op": "drop_columns", "columns": list(leaks), "label": f"Removed {list(leaks)} (100% correlated with the target)"})
-        st.session_state['df'] = df
+        record_step({"op": "drop_columns", "columns": list(leaks), "label": f"Removed {list(leaks)} (100% correlated with the target)"}, df)
     return leaks
 
 def show_removed_leaks(leaks: list[str], target: str) -> None:
@@ -53,22 +48,9 @@ def show_removed_leaks(leaks: list[str], target: str) -> None:
         st.warning(f"The features **`{leaks}`** are 100% correlated with the target **`{target}`**, so they would give the answer away "
                    "and the model wouldn't learn anything useful. They have been removed from the dataset.")
 
-def data_fingerprint(df: pd.DataFrame) -> tuple[tuple[str, ...], tuple[str, ...], int]:
-    # (column names, dtypes, one number computed from every value)
+def data_fingerprint(df: pd.DataFrame) -> Fingerprint:
     # Changes whenever any value, column name or dtype changes
     return (tuple(map(str, df.columns)), tuple(map(str, df.dtypes)), int(pd.util.hash_pandas_object(df, index=True).sum()))
-
-def clear_trained_model() -> None:
-    # A model (and its predictions/metrics) belongs to the split it was trained on
-    st.session_state['trained_model'] = None
-    st.session_state['trained_model_bool'] = False
-    st.session_state['lst_models_predictions'] = []
-    st.session_state['models_with_eval'] = {}
-    st.session_state['metrics_df'] = pd.DataFrame()
-    st.session_state['perm_importance'] = None
-    st.session_state['automl_leaderboard'] = None
-    for key in ('y_pred_train', 'y_pred_val', 'y_pred_test'):
-        st.session_state[key] = None
 
 def plain_column_names(*frames: pd.DataFrame) -> None:
     # *frames: any number of DataFrames, changed in place
@@ -77,20 +59,16 @@ def plain_column_names(*frames: pd.DataFrame) -> None:
     for frame in frames:
         frame.columns = pd.Index(list(frame.columns), dtype=object)
 
-def record_split() -> None:
-    # Remember which data this split was made from, and drop any model trained on an earlier split
-    st.session_state['split_fingerprint'] = data_fingerprint(st.session_state['df'])
-    st.session_state['split_discarded'] = False
-    clear_trained_model()
+def record_split(parts: dict[SetName, SplitPart], target: str) -> None:
+    # Keep the split together with the fingerprint of the data it was made from
+    set_data_split(DataSplit(parts, target, data_fingerprint(working_data().df)))
 
 def discard_split_if_data_changed() -> None:
     # If the data changed after splitting, the split is out of date: discard it so Model Building stays hidden
-    if st.session_state.get('X_train') is not None and st.session_state.get('split_fingerprint') != data_fingerprint(st.session_state['df']):
-        for key in ('X_train', 'X_val', 'X_test', 'y_train', 'y_val', 'y_test'):
-            st.session_state[key] = None
-        st.session_state['split_fingerprint'] = None
+    split = data_split()
+    if split is not None and split.fingerprint != data_fingerprint(working_data().df):
+        set_data_split(None)
         st.session_state['split_discarded'] = True
-        clear_trained_model()
 
     if st.session_state.get('split_discarded'):
         st.warning("The data has changed since it was split, so the old split and any model trained on it have been discarded. "
@@ -102,21 +80,9 @@ def train_test_split_ui(df: pd.DataFrame, target: str, train_size: float, test_s
     with col2:
         if st.button("Split Data", type="primary"):
             leaks = remove_target_leaks(df, target)
-            st.session_state.all_the_process += f"""
-# Data Splitting
-from sklearn.model_selection import train_test_split
-X_train, X_test, y_train, y_test = train_test_split(df.drop('{target}', axis=1), df['{target}'], train_size={train_size}, random_state=42)
-\n """
             X_train, X_test, y_train, y_test = train_test_split(df.drop(target, axis=1), df[target], train_size=train_size, random_state=42)
             plain_column_names(X_train, X_test)
-            st.session_state['X_train'] = X_train
-            st.session_state['X_test'] = X_test
-            st.session_state['y_train'] = y_train
-            st.session_state['y_test'] = y_test
-            # Clear any validation set left over from an earlier 3-way split
-            st.session_state['X_val'] = None
-            st.session_state['y_val'] = None
-            record_split()
+            record_split({"Train": SplitPart(X_train, y_train), "Test": SplitPart(X_test, y_test)}, target)
             st.success("Data Splitting Done!")
             show_removed_leaks(leaks, target)
 
@@ -142,22 +108,10 @@ def train_val_test_split_ui(df: pd.DataFrame, target: str, train_size: float, va
         with col2:
             if st.button("Split Data", type="primary", use_container_width=True):
                 leaks = remove_target_leaks(df, target)
-                st.session_state.all_the_process += f"""
-# Data Splitting
-from sklearn.model_selection import train_test_split
-X_train, X_rem, y_train, y_rem = train_test_split(df.drop('{target}', axis=1), df['{target}'], train_size={train_size}, random_state=42)
-X_val, X_test, y_val, y_test = train_test_split(X_rem, y_rem, train_size= {val_size} / (1.0 - {train_size}),random_state=42)
-\n """
                 X_train, X_rem, y_train, y_rem = train_test_split(df.drop(target, axis=1), df[target], train_size=train_size, random_state=42)
                 X_val, X_test, y_val, y_test = train_test_split(X_rem, y_rem, train_size=val_size / (1.0 - train_size), random_state=42)
                 plain_column_names(X_train, X_val, X_test)
-                st.session_state['X_train'] = X_train
-                st.session_state['X_val'] = X_val
-                st.session_state['X_test'] = X_test
-                st.session_state['y_train'] = y_train
-                st.session_state['y_val'] = y_val
-                st.session_state['y_test'] = y_test
-                record_split()
+                record_split({"Train": SplitPart(X_train, y_train), "Validation": SplitPart(X_val, y_val), "Test": SplitPart(X_test, y_test)}, target)
                 st.success("Data Splitting Done!")
                 show_removed_leaks(leaks, target)
                 

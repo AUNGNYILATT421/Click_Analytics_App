@@ -36,7 +36,7 @@ def test_cross_validation_with_preprocessing_balanced_classes_and_catboost() -> 
     at = new_app(data)
     split(at, "target")
     train(at, "Classification", impute="Median", models=["CatBoost"], balance=True)
-    assert at.session_state["trained_model"] is not None, errors(at)
+    assert at.session_state["trained_run"] is not None, errors(at)
     run_cv(at)
     assert set(os.listdir(ROOT)) - before == set(), "files were written to the app folder"
 

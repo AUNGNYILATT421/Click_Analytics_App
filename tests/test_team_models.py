@@ -23,8 +23,8 @@ def team_id(fake_team_storage: TeamStore) -> str:
 def titanic_model_file(at: AppTest) -> bytes:
     # The file the app writes for the shared trained app, without clicking in it (other tests use the same app)
     ss = at.session_state
-    schema, recipe, cols = ss["input_schema"], ss["recipe"], list(ss["X_train"].columns)
-    return model_bytes({"format": "click-analytics-model", "version": 1, "model": ss["trained_model"], "problem_type": "Classification",
+    schema, recipe, cols = ss["working_data"].input_schema, ss["working_data"].recipe, list(ss["data_split"].parts["Train"].X.columns)
+    return model_bytes({"format": "click-analytics-model", "version": 1, "model": ss["trained_run"].model, "problem_type": "Classification",
                         "target": "Survived", "model_columns": cols, "input_schema": schema, "recipe": recipe,
                         "needed_inputs": [c for c in required_inputs(recipe, list(schema), cols) if c != "Survived"]})
 
@@ -61,8 +61,8 @@ def test_a_trained_model_is_saved_and_a_teammate_can_predict_with_it(fake_team_s
     rows = data.head(30).drop(columns="target")
     result = predict(start, rows)
     assert not errors(start) and result["Problem"].isna().all()
-    assert list(result["Prediction"]) == list(at.session_state["trained_model"].predict(rows))
-    assert start.session_state["df"] is None        # no training data was loaded
+    assert list(result["Prediction"]) == list(at.session_state["trained_run"].model.predict(rows))
+    assert start.session_state["working_data"] is None        # no training data was loaded
 
 
 def test_raw_rows_are_prepared_with_the_saved_steps(fake_team_storage: TeamStore, team_id: str, trained_titanic: TrainedApp) -> None:
@@ -126,6 +126,11 @@ def test_changing_the_dropdowns_after_training_doesnt_change_evaluation_or_predi
         assert at.button(key="save_team_model")
     at.multiselect(key="evaluation_metric").set_value(["Accuracy"]).run()
     assert not errors(at) and any("Confusion Matrix" in m.value for m in at.markdown)
+    # The split that was made stays in use until Split Data is clicked again; another choice here used to crash the page
+    for choice in ("Train, Validation, and Test", "Select"):
+        at.selectbox(key="sets").select(choice).run()
+        assert not errors(at) and at.button(key="save_team_model")
+    assert list(at.session_state["trained_run"].metrics.index) == ["Train", "Test"]
 
 
 def test_one_row_is_predicted_with_a_team_model(fake_team_storage: TeamStore, team_id: str, trained_titanic: TrainedApp) -> None:
@@ -136,7 +141,7 @@ def test_one_row_is_predicted_with_a_team_model(fake_team_storage: TeamStore, te
     use_model(at, first["id"])
     assert at.button(key="predict_apply").disabled                  # every field has to be filled in first
     ss = app.session_state
-    needed = [c for c in required_inputs(ss["recipe"], list(ss["input_schema"]), list(ss["X_train"].columns)) if c != "Survived"]
+    needed = [c for c in required_inputs(ss["working_data"].recipe, list(ss["working_data"].input_schema), list(ss["data_split"].parts["Train"].X.columns)) if c != "Survived"]
     row = raw[needed].dropna().iloc[[0]]
     for col in needed:
         key, value = f"team_input_{first['id']}_{col}", row.iloc[0][col]

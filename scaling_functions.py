@@ -137,47 +137,26 @@ def display_scaling_options(st: ModuleType, df: pd.DataFrame) -> None:
     
                     # Standard Scaling
                     if scaling == "Standard Scaling":
-                        st.session_state.all_the_process += f"""
-# Standard Scaling
-from sklearn.preprocessing import StandardScaler
-scaler = StandardScaler()
-df[{scale_feat}] = pd.DataFrame(scaler.fit_transform(df[{scale_feat}]), columns=df[{scale_feat}].columns, index=df.index)
-\n """
                         from sklearn.preprocessing import StandardScaler
                         scaler = StandardScaler()
                         df[scale_feat] = pd.DataFrame(scaler.fit_transform(df[scale_feat]), columns=df[scale_feat].columns, index=df.index)
-                        record_step({"op": "scale", "columns": list(scale_feat), "scaler": scaler, "label": f"{scaling} of {list(scale_feat)}"})
-                        st.session_state['df'] = df
+                        record_step({"op": "scale", "columns": list(scale_feat), "scaler": scaler, "label": f"{scaling} of {list(scale_feat)}"}, df)
                         st.success(f"The Features **`{scale_feat}`** have been scaled using Standard Scaling.")
     
                     # MinMax Scaling
                     elif scaling == "MinMax Scaling":
-                        st.session_state.all_the_process += f"""
-# MinMax Scaling
-from sklearn.preprocessing import MinMaxScaler
-scaler = MinMaxScaler()
-df[{scale_feat}] = pd.DataFrame(scaler.fit_transform(df[{scale_feat}]), columns=df[{scale_feat}].columns, index=df.index)
-\n """
                         from sklearn.preprocessing import MinMaxScaler
                         scaler = MinMaxScaler()
                         df[scale_feat] = pd.DataFrame(scaler.fit_transform(df[scale_feat]), columns=df[scale_feat].columns, index=df.index)
-                        record_step({"op": "scale", "columns": list(scale_feat), "scaler": scaler, "label": f"{scaling} of {list(scale_feat)}"})
-                        st.session_state['df'] = df
+                        record_step({"op": "scale", "columns": list(scale_feat), "scaler": scaler, "label": f"{scaling} of {list(scale_feat)}"}, df)
                         st.success(f"The Features **`{scale_feat}`** have been scaled using MinMax Scaling.")
     
                     # Robust Scaling
                     elif scaling == "Robust Scaling":
-                        st.session_state.all_the_process += f"""
-# Robust Scaling
-from sklearn.preprocessing import RobustScaler
-scaler = RobustScaler()
-df[{scale_feat}] = pd.DataFrame(scaler.fit_transform(df[{scale_feat}]), columns=df[{scale_feat}].columns, index=df.index)
-\n """
                         from sklearn.preprocessing import RobustScaler
                         scaler = RobustScaler()
                         df[scale_feat] = pd.DataFrame(scaler.fit_transform(df[scale_feat]), columns=df[scale_feat].columns, index=df.index)
-                        record_step({"op": "scale", "columns": list(scale_feat), "scaler": scaler, "label": f"{scaling} of {list(scale_feat)}"})
-                        st.session_state['df'] = df
+                        record_step({"op": "scale", "columns": list(scale_feat), "scaler": scaler, "label": f"{scaling} of {list(scale_feat)}"}, df)
                         st.success(f"The Features **`{scale_feat}`** have been scaled using Robust Scaling.")
 
         # Show DataFrame Button

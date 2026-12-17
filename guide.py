@@ -5,6 +5,7 @@
 import pandas as pd
 import streamlit as st
 from typing import NamedTuple
+from session_state import data_split, trained_run, working_data
 
 
 class GuideStep(NamedTuple):
@@ -16,7 +17,7 @@ class GuideStep(NamedTuple):
 
 def _no_missing(df: pd.DataFrame) -> bool:
     # Cached until the data changes (every change records a step), so wide data isn't scanned on every click
-    key = (tuple(step["label"] for step in st.session_state.get('recipe') or []), df.shape)
+    key = (tuple(step["label"] for step in working_data().recipe), df.shape)
     saved = st.session_state.get('guide_no_missing')
     if saved is None or saved[0] != key:
         saved = (key, not df.isna().any().any())
@@ -25,20 +26,18 @@ def _no_missing(df: pd.DataFrame) -> bool:
 
 
 def guide_steps() -> list[GuideStep]:
-    ss = st.session_state
-    df = ss.get('df')
-    loaded = df is not None
-    trained = bool(ss.get('trained_model_bool')) and ss.get('trained_model') is not None
-    metrics = ss.get('metrics_df')
+    data = working_data()
+    loaded = data is not None
+    run = trained_run()
     return [
         GuideStep("Load data", "Getting Started", loaded),
         GuideStep("Check and explore", "Data Check, Exploratory Data Analysis", None),
-        GuideStep("Handle missing values", "Missing Values", loaded and _no_missing(df)),
+        GuideStep("Handle missing values", "Missing Values", loaded and _no_missing(data.df)),
         GuideStep("Prepare features", "Encoding, Scaling, Transformation, Feature Engineering",
-                  loaded and all(pd.api.types.is_numeric_dtype(t) or pd.api.types.is_bool_dtype(t) for t in df.dtypes)),
-        GuideStep("Split the data", "Data Splitting", ss.get('X_train') is not None),
-        GuideStep("Train a model", "Building the Model", trained),
-        GuideStep("Evaluate it", "Evaluation", trained and metrics is not None and not metrics.empty),
+                  loaded and all(pd.api.types.is_numeric_dtype(t) or pd.api.types.is_bool_dtype(t) for t in data.df.dtypes)),
+        GuideStep("Split the data", "Data Splitting", data_split() is not None),
+        GuideStep("Train a model", "Building the Model", run is not None),
+        GuideStep("Evaluate it", "Evaluation", run is not None and not run.metrics.empty),
         GuideStep("Predict new data", "Prediction", None),
     ]
 

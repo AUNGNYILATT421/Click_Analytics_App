@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 from collections.abc import Callable, Sequence
 from schemas import InputSchema, ProblemType, RecipeStep, TrainedModel
+from session_state import data_split, trained_run, working_data
 from utils import new_line, short_list
 from data_loading import load_data
 from recipe import required_inputs, prepare_row, prepare_rows, feature_sources, target_steps, input_kind
@@ -144,15 +145,15 @@ def predict_one(model: TrainedModel, needed: list[str], schema: InputSchema, rec
 
 
 def show_prediction() -> None:
-    model = st.session_state.get('trained_model')
-    X_train = st.session_state.get('X_train')
-    schema = st.session_state.get('input_schema')
-    if model is None or X_train is None or schema is None:
+    run = trained_run()
+    split = data_split()
+    data = working_data()
+    if run is None or split is None or data is None:
         return
+    X_train = split.parts["Train"].X
 
-    # What the model was really trained on, not the Target and Problem Type dropdowns: those can be changed after training
-    target, problem_type = st.session_state['y_train'].name, st.session_state['trained_settings'][2]
-    recipe = st.session_state.get('recipe', [])
+    model, target, problem_type = run.model, run.target, run.problem_type
+    schema, recipe = data.input_schema, data.recipe
     model_columns = list(X_train.columns)
     needed = [c for c in required_inputs(recipe, list(schema), [str(c) for c in model_columns]) if c != target]
     # Features built from the target itself can't be computed for new data (the target is what we predict)

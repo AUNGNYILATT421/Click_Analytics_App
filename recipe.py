@@ -6,9 +6,9 @@ can be prepared exactly the same way before prediction. Nothing is re-learned fr
 
 import numpy as np
 import pandas as pd
-import streamlit as st
 from collections.abc import Callable, Iterable, Sequence
 from schemas import ColumnKind, InputSchema, RecipeStep
+from session_state import working_data
 
 
 def build_input_schema(df: pd.DataFrame) -> InputSchema:
@@ -41,9 +41,11 @@ def input_kind(col: str, schema: InputSchema, recipe: Sequence[RecipeStep]) -> C
     return schema[col]["kind"]
 
 
-def record_step(step: RecipeStep) -> None:
-    # Called by every operation that changes the data, right after it is applied
-    st.session_state.setdefault('recipe', []).append(step)
+def record_step(step: RecipeStep, df: pd.DataFrame) -> None:
+    # Called by every operation that changes the data: stores the changed data and the step together, so they always match
+    data = working_data()
+    data.df = df
+    data.recipe.append(step)
 
 
 def required_inputs(recipe: list[RecipeStep], original_columns: list[str], model_columns: list[str]) -> list[str]:

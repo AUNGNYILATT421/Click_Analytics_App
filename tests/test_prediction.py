@@ -17,9 +17,10 @@ from prediction import build_row, build_rows, predict_table, explain_row, typica
 def parts(at: AppTest) -> tuple[TrainedModel, pd.DataFrame, list[RecipeStep], InputSchema, list[str], list[str]]:
     # (model, X_test, recipe, input schema, model columns, original columns a new row needs)
     ss = at.session_state
-    cols = list(ss["X_test"].columns)
-    needed = [c for c in required_inputs(ss["recipe"], list(ss["input_schema"]), [str(c) for c in cols]) if c != "Survived"]
-    return ss["trained_model"], ss["X_test"], ss["recipe"], ss["input_schema"], cols, needed
+    X_test = ss["data_split"].parts["Test"].X
+    cols = list(X_test.columns)
+    needed = [c for c in required_inputs(ss["working_data"].recipe, list(ss["working_data"].input_schema), [str(c) for c in cols]) if c != "Survived"]
+    return ss["trained_run"].model, X_test, ss["working_data"].recipe, ss["working_data"].input_schema, cols, needed
 
 
 def test_new_rows_are_prepared_exactly_like_the_training_data(trained_titanic: TrainedApp) -> None:
@@ -62,11 +63,11 @@ def test_downloaded_model_predicts_raw_data_outside_the_app(trained_titanic: Tra
         import os
         import streamlit as st
         from model_building import model_bundle, model_bytes
-        open(os.environ["BUNDLE"], "wb").write(model_bytes(model_bundle(st.session_state["trained_model"])))
+        open(os.environ["BUNDLE"], "wb").write(model_bytes(model_bundle(st.session_state["trained_run"])))
 
     os.environ["BUNDLE"] = str(bundle)
     bt = AppTest.from_function(make_bundle, default_timeout=120)
-    for key in ("trained_model", "X_train", "recipe", "input_schema", "y_train", "trained_settings"):
+    for key in ("trained_run", "data_split", "working_data"):
         bt.session_state[key] = at.session_state[key]
     bt.run()
     assert not errors(bt) and bundle.stat().st_size > 0
@@ -81,7 +82,7 @@ def test_downloaded_model_predicts_raw_data_outside_the_app(trained_titanic: Tra
 def test_why_this_prediction(trained_titanic: TrainedApp) -> None:
     at, raw = trained_titanic
     model, X_test, recipe, schema, cols, needed = parts(at)
-    X_train = at.session_state["X_train"]
+    X_train = at.session_state["data_split"].parts["Train"].X
     row = X_test.iloc[[0]]
     prediction = model.predict(row)[0]
     effects = explain_row(model, row, X_train, recipe, schema, needed, "Classification", prediction)

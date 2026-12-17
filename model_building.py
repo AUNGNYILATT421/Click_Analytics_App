@@ -13,12 +13,15 @@ import logging
 import joblib
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
+from sklearn.metrics import (accuracy_score, f1_score, mean_absolute_error, mean_squared_error,
+                             precision_score, r2_score, recall_score)
 from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler
 
 import threading
 from collections.abc import Callable
 from matplotlib.figure import Figure
-from schemas import ModelBundle, ProblemType, TrainedModel, TrainedSettings
+from schemas import DataSplit, ModelBundle, ProblemType, SetName, TrainedModel, TrainedRun
+from session_state import data_split, set_trained_run, trained_run, working_data
 
 # Several users can use the app at the same time: Streamlit runs every browser session in the same Python process.
 # FLAML's search keeps global state in that process, so two searches running at once break each other (one fails and the
@@ -90,15 +93,6 @@ def add_training_preprocessing(model: AutoML) -> TrainedModel:
     if not steps:
         return model
 
-    step_code = ", ".join(f"('{name}', {step!r})" for name, step in steps)
-    st.session_state.all_the_process += f"""
-# Training-time preprocessing (fitted on X_train only)
-from sklearn.pipeline import Pipeline
-from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler
-model = Pipeline([{step_code}, ('model', model)])
-model.fit(X_train, y_train)
-\n """
     # No set_output(transform="pandas") here: with pandas 3 it would give the data text-typed column names again,
     # which scikit-learn 1.4.2 (inside FLAML) can't read. FLAML works fine with the plain arrays instead
     return Pipeline(steps + [("model", model)])
@@ -106,8 +100,8 @@ model.fit(X_train, y_train)
 def split_data_parts() -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
     # Returns (all features, all targets, both side by side)
     # All the split data (train + validation + test) that the model will be trained and evaluated on
-    X_parts = [st.session_state[k] for k in ('X_train', 'X_val', 'X_test') if st.session_state.get(k) is not None]
-    y_parts = [st.session_state[k] for k in ('y_train', 'y_val', 'y_test') if st.session_state.get(k) is not None]
+    parts = data_split().parts.values()
+    X_parts, y_parts = [part.X for part in parts], [part.y for part in parts]
     X, y = pd.concat(X_parts), pd.concat(y_parts)
     return X, y, pd.concat([X, y], axis=1)
 
@@ -156,17 +150,15 @@ def find_training_problems() -> list[str]:
 
     return problems
 
-def model_bundle(model: TrainedModel) -> ModelBundle:
+def model_bundle(run: TrainedRun) -> ModelBundle:
     # The model together with everything needed to prepare raw new data. Collected while the page runs: the download
     # file itself is built later, when the button is clicked, and session state isn't available then
     from recipe import required_inputs
-    ss = st.session_state
-    schema, recipe, model_columns = ss.get('input_schema') or {}, list(ss.get('recipe', [])), list(ss['X_train'].columns)
-    # What the model was really trained on, not the Target and Problem Type dropdowns: those can be changed after training
-    target, problem_type = ss['y_train'].name, ss['trained_settings'][2]
-    return {"format": "click-analytics-model", "version": 1, "model": model, "problem_type": problem_type,
-            "target": target, "model_columns": model_columns, "input_schema": schema, "recipe": recipe,
-            "needed_inputs": [c for c in required_inputs(recipe, list(schema), [str(c) for c in model_columns]) if c != target]}
+    data = working_data()
+    schema, recipe, model_columns = data.input_schema, list(data.recipe), list(data_split().parts["Train"].X.columns)
+    return {"format": "click-analytics-model", "version": 1, "model": run.model, "problem_type": run.problem_type,
+            "target": run.target, "model_columns": model_columns, "input_schema": schema, "recipe": recipe,
+            "needed_inputs": [c for c in required_inputs(recipe, list(schema), [str(c) for c in model_columns]) if c != run.target]}
 
 def model_bytes(bundle: ModelBundle) -> bytes:
     # Serialize the bundle in memory (not to a shared file on disk). Use it outside the app with predict_with_bundle.py
@@ -221,10 +213,10 @@ def automl_leaderboard(automl: AutoML, metric: str, metric_label: str, problem_t
 def fit_and_store(X_train: pd.DataFrame | None, y_train: pd.Series | None, problem_type: ProblemType,
                   metric_label: str, model_labels: list[str], time_budget: int) -> None:
     # metric_label and model_labels are the names shown to users (keys of AUTOML_METRICS / AUTOML_MODELS);
-    # time_budget is in seconds. The result is stored in st.session_state, not returned
+    # time_budget is in seconds. The result is stored with set_trained_run, not returned
     # Mark the model as trained only after the search succeeds, so evaluation never uses a stale model
     if X_train is None or y_train is None:
-        st.session_state['trained_model_bool'] = False
+        set_trained_run(None)
         st.error("Please split the data before training a model.")
         return
 
@@ -232,21 +224,10 @@ def fit_and_store(X_train: pd.DataFrame | None, y_train: pd.Series | None, probl
     estimators = [AUTOML_MODELS[problem_type][label] for label in model_labels]
     settings = dict(task=problem_type.lower(), metric=metric, estimator_list=estimators, time_budget=time_budget, seed=42, verbose=0)
 
-    st.session_state.all_the_process += f"""
-# Model Building --> Automated machine learning (FLAML)
-from flaml import AutoML
-model = AutoML()
-model.fit(X_train, y_train, {", ".join(f"{k}={v!r}" for k, v in settings.items())})
-\n """
     # Balanced class weights: rows of rare classes count more (computed from the training set only)
     if problem_type == "Classification" and st.session_state.get('balance_classes') and class_balance(y_train)[0]:
         from sklearn.utils.class_weight import compute_sample_weight
         settings["sample_weight"] = compute_sample_weight("balanced", y_train)
-        st.session_state.all_the_process += """
-# Balance classes: rows of rare classes count more in training
-from sklearn.utils.class_weight import compute_sample_weight
-sample_weight = compute_sample_weight("balanced", y_train)   # passed to model.fit(..., sample_weight=sample_weight)
-\n """
     automl = AutoML()
     model = add_training_preprocessing(automl)
     # A Pipeline passes the search settings to its last step (the AutoML search) as "model__<setting>"
@@ -261,24 +242,15 @@ sample_weight = compute_sample_weight("balanced", y_train)   # passed to model.f
     except Exception:
         # Full details go to the server logs; users see a friendly message
         logging.exception("Model training failed")
-        st.session_state['trained_model'] = None
-        st.session_state['trained_model_bool'] = False
-        st.session_state['automl_leaderboard'] = None
+        set_trained_run(None)
         st.session_state['train_message'] = ("error", "Sorry, the model couldn't be trained with the current data and settings. "
                                                       "Please check your data and model options, then try again.")
         st.rerun()
 
-    st.session_state['trained_model'] = model
-    st.session_state['trained_model_bool'] = True
-    # What the model was optimised for (used by cross-validation)
-    st.session_state['trained_settings'] = TrainedSettings(metric_label, metric, problem_type, "sample_weight" in settings)
-    st.session_state['automl_leaderboard'] = automl_leaderboard(automl, metric, metric_label, problem_type)
-
-    # Forget cached predictions and metrics so the new model is evaluated from scratch
-    st.session_state['lst_models_predictions'] = []
-    st.session_state['models_with_eval'] = {}
-    st.session_state['metrics_df'] = pd.DataFrame()
-    st.session_state['perm_importance'] = None
+    # A new run starts with no results, so the new model is evaluated from scratch
+    set_trained_run(TrainedRun(model=model, target=y_train.name, problem_type=problem_type, metric_label=metric_label, metric=metric,
+                               balanced="sample_weight" in settings,
+                               leaderboard=automl_leaderboard(automl, metric, metric_label, problem_type)))
 
     # Rerun so the Train Model button is enabled again; the message is shown after the rerun
     best = {v: k for k, v in AUTOML_MODELS[problem_type].items()}.get(automl.best_estimator, automl.best_estimator)
@@ -297,6 +269,39 @@ def auc_score(model: TrainedModel, X: pd.DataFrame, y: pd.Series) -> float:
     except ValueError:
         return np.nan   # e.g. a set that contains only one class: AUC isn't defined
 
+# The metrics offered in the Evaluation section
+EVALUATION_METRICS: dict[ProblemType, list[str]] = {
+    "Classification": ["Accuracy", "Precision", "Recall", "F1 Score", "AUC Score"],
+    "Regression": ["Mean Absolute Error (MAE)", "Mean Squared Error (MSE)", "Root Mean Squared Error (RMSE)", "R2 Score"],
+}
+
+def evaluation_score(metric: str, run: TrainedRun, split: DataSplit, name: SetName) -> float:
+    # metric: one of EVALUATION_METRICS; name: the part of the split to score
+    y, predicted = split.parts[name].y, run.predictions[name]
+    # 0/1 targets use the usual binary scores; other targets average the score over all classes
+    average = 'binary' if set(split.parts["Train"].y.unique()) <= {0, 1} else 'weighted'
+    match metric:
+        case "Accuracy":
+            return accuracy_score(y, predicted)
+        case "Precision":
+            return precision_score(y, predicted, average=average)
+        case "Recall":
+            return recall_score(y, predicted, average=average)
+        case "F1 Score":
+            return f1_score(y, predicted, average=average)
+        case "AUC Score":
+            return auc_score(run.model, split.parts[name].X, y)
+        case "Mean Absolute Error (MAE)":
+            return mean_absolute_error(y, predicted)
+        case "Mean Squared Error (MSE)":
+            return mean_squared_error(y, predicted)
+        case "Root Mean Squared Error (RMSE)":
+            return np.sqrt(mean_squared_error(y, predicted))
+        case "R2 Score":
+            return r2_score(y, predicted)
+        case _:
+            raise ValueError(f"Unknown metric: {metric}")
+
 def plot_multiclass_roc(model: TrainedModel, X_test: pd.DataFrame, y_test: pd.Series) -> Figure:
     # One ROC curve per class (that class vs. all others) on the test set
     from sklearn.metrics import RocCurveDisplay
@@ -309,10 +314,10 @@ def plot_multiclass_roc(model: TrainedModel, X_test: pd.DataFrame, y_test: pd.Se
     ax.set_ylabel("True Positive Rate")
     return fig
 
-def show_permutation_importance(model: TrainedModel, X_test: pd.DataFrame, y_test: pd.Series) -> None:
+def show_permutation_importance(run: TrainedRun, X_test: pd.DataFrame, y_test: pd.Series) -> None:
     # Model-agnostic importance: how much the test score drops when one feature's values are shuffled
     from sklearn.inspection import permutation_importance
-    classification = st.session_state['trained_settings'][2] == "Classification"    # as trained, not the dropdown
+    classification = run.problem_type == "Classification"
     score_name = "accuracy" if classification else "R2 score"
 
     new_line()
@@ -324,12 +329,12 @@ def show_permutation_importance(model: TrainedModel, X_test: pd.DataFrame, y_tes
     if col2.button("Compute Feature Importance", use_container_width=True, key="perm_importance_apply"):
         with st.spinner("Computing feature importance..."):
             scoring = "accuracy" if classification else "r2"
-            result = permutation_importance(model, X_test, y_test, n_repeats=10, random_state=42, scoring=scoring)
-        st.session_state['perm_importance'] = pd.DataFrame({"feature": X_test.columns.astype(str),
-                                                            "mean": result.importances_mean,
-                                                            "std": result.importances_std}).sort_values("mean", ascending=False)
+            result = permutation_importance(run.model, X_test, y_test, n_repeats=10, random_state=42, scoring=scoring)
+        run.importance = pd.DataFrame({"feature": X_test.columns.astype(str),
+                                       "mean": result.importances_mean,
+                                       "std": result.importances_std}).sort_values("mean", ascending=False)
 
-    importance = st.session_state.get('perm_importance')
+    importance = run.importance
     if importance is not None:
         top = importance.head(20).iloc[::-1]   # most important feature at the top of the plot
         fig, ax = plt.subplots(figsize=(7, max(2.5, 0.35 * len(top) + 1)))
@@ -352,7 +357,7 @@ def display_model_building_options(X_train: pd.DataFrame | None, y_train: pd.Ser
 
         col1, col2 = st.columns(2)
         with col1:
-            st.selectbox("Target Variable", [st.session_state['target_variable']], key='target_ml', help="The target variable is the variable that you want to predict")
+            st.selectbox("Target Variable", [data_split().target], key='target_ml', help="The target variable is the variable that you want to predict")
         with col2:
             problem_type = st.selectbox("Problem Type", ["Select", "Classification", "Regression"], key='problem_type', help="The problem type is the type of problem that you want to solve")
 
@@ -425,15 +430,15 @@ def display_model_building_options(X_train: pd.DataFrame | None, y_train: pd.Ser
                 st.success(text)
             else:
                 st.error(text)
-        trained = st.session_state.get('trained_model')
-        board = st.session_state.get('automl_leaderboard')
-        if trained is not None and board is not None and not board.empty:
+        run = trained_run()
+        if run is None:
+            return
+        if not run.leaderboard.empty:
             st.markdown("#### Leaderboard")
             st.write("The best validation score of each model type FLAML tried. The model marked (selected) is used for evaluation and prediction.")
-            st.dataframe(board, use_container_width=True)
-        if trained is not None:
-            col1, col2, col3 = st.columns([1, 0.7, 1])
-            bundle = model_bundle(trained)     # only references here; serialized when clicked
-            col2.download_button("Download Model", lambda: model_bytes(bundle), "model.pkl", use_container_width=True, key='save_model',
-                                 help="The model together with the recorded preparation steps. Use predict_with_bundle.py from this app's folder to predict raw new data with it.")
-            show_cross_validation(trained, X_train, y_train)
+            st.dataframe(run.leaderboard, use_container_width=True)
+        col1, col2, col3 = st.columns([1, 0.7, 1])
+        bundle = model_bundle(run)     # only references here; serialized when clicked
+        col2.download_button("Download Model", lambda: model_bytes(bundle), "model.pkl", use_container_width=True, key='save_model',
+                             help="The model together with the recorded preparation steps. Use predict_with_bundle.py from this app's folder to predict raw new data with it.")
+        show_cross_validation(run, X_train, y_train)

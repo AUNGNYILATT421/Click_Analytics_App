@@ -8,6 +8,7 @@ the target, and imbalanced classes. Only cheap pandas statistics are used, on a 
 import numpy as np
 import pandas as pd
 import streamlit as st
+from session_state import working_data
 from utils import short_list
 from typing import NamedTuple
 
@@ -73,7 +74,7 @@ def find_data_issues(df: pd.DataFrame) -> list[DataIssue]:
 
 def show_data_check(df: pd.DataFrame) -> None:
     # Recomputed only when the data changes (every change records a step), not on every click
-    key = (tuple(step["label"] for step in st.session_state.get('recipe') or []), df.shape)
+    key = (tuple(step["label"] for step in working_data().recipe), df.shape)
     issues = _cached_issues_for(df, key)
     st.markdown("### Data Check")
     with st.expander("Show Data Check", expanded=bool(issues)):
@@ -99,7 +100,7 @@ def near_leaks(df: pd.DataFrame, target: str) -> list[str]:
     # Returns the names of the suspicious feature columns
     # Numeric features almost (but not exactly) identical to the target: often built from it or recorded after it.
     # Features exactly identical (100%) are removed at split time (data_splitting.py). Cached until the data or target changes.
-    key = (target, tuple(step["label"] for step in st.session_state.get('recipe') or []), df.shape)
+    key = (target, tuple(step["label"] for step in working_data().recipe), df.shape)
     saved = st.session_state.get('near_leaks')
     if saved and saved[0] == key:
         return saved[1]

@@ -14,7 +14,7 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import LabelEncoder
 from typing import Any
-from schemas import ProblemType, TrainedModel
+from schemas import ProblemType, TrainedModel, TrainedRun
 
 LARGE_TRAINING_SET = 50_000    # above this, 3 folds instead of 5 to keep the time and memory down
 
@@ -82,29 +82,24 @@ def run_cross_validation(model: TrainedModel, X: pd.DataFrame, y: pd.Series, met
     return (-scores if SCORERS[metric].startswith("neg_") else scores), folds
 
 
-def show_cross_validation(model: TrainedModel, X_train: pd.DataFrame, y_train: pd.Series) -> None:
-    trained = st.session_state.get('trained_settings')
-    if trained is None:
-        return
-    metric_label, metric, problem_type, balanced = trained
+def show_cross_validation(run: TrainedRun, X_train: pd.DataFrame, y_train: pd.Series) -> None:
     st.markdown("#### Cross-Validation (optional)")
     st.write(f"Checks how stable the model is: the best model FLAML found is retrained on 5 parts of the training set and scored "
-             f"({metric_label}) on the part left out each time. The test set isn't used. Scores that vary a lot between parts mean "
+             f"({run.metric_label}) on the part left out each time. The test set isn't used. Scores that vary a lot between parts mean "
              "a single test score could be luck.")
     col1, col2, col3 = st.columns([1, 0.9, 1])
     if col2.button("Run Cross-Validation", use_container_width=True, key="cv_apply"):
         try:
             with st.spinner("Cross-validating the best model..."):
-                scores, folds = run_cross_validation(model, X_train, y_train, metric, problem_type, balanced)
+                run.cross_validation = run_cross_validation(run.model, X_train, y_train, run.metric, run.problem_type, run.balanced)
         except Exception:
             import logging
             logging.exception("Cross-validation failed")
-            scores, folds = None, "this model type couldn't be retrained outside the search"
-        st.session_state['cv_result'] = (id(model), metric_label, scores, folds)
+            run.cross_validation = (None, "this model type couldn't be retrained outside the search")
 
-    saved = st.session_state.get('cv_result')
-    if saved and saved[0] == id(model):
-        _, label, scores, folds = saved
+    if run.cross_validation is not None:
+        scores, folds = run.cross_validation
+        label = run.metric_label
         if scores is None:
             st.info(f"Cross-validation isn't available here: {folds}.")
             return

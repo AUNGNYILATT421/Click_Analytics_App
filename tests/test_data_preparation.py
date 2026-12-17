@@ -22,11 +22,11 @@ def test_undo_restores_the_data_and_steps() -> None:
     checkbox(at, "Delete Rows").check().run()
     at.text_input(key="rows_to_delete").input("0, 1, 2").run()
     at.button(key="delete_rows_apply").click().run()     # changes the data in place
-    assert len(at.session_state["recipe"]) == 2 and "Deleted columns" in sidebar_text(at)
+    assert len(at.session_state["working_data"].recipe) == 2 and "Deleted columns" in sidebar_text(at)
     at.button(key="undo_last_step").click().run()
-    assert len(at.session_state["df"]) == len(raw) and len(at.session_state["recipe"]) == 1
+    assert len(at.session_state["working_data"].df) == len(raw) and len(at.session_state["working_data"].recipe) == 1
     at.button(key="undo_last_step").click().run()
-    assert at.session_state["df"].equals(raw) and at.session_state["recipe"] == [] and not can_undo(at)
+    assert at.session_state["working_data"].df.equals(raw) and at.session_state["working_data"].recipe == [] and not can_undo(at)
 
 
 def test_at_most_five_steps_can_be_undone() -> None:
@@ -37,16 +37,16 @@ def test_at_most_five_steps_can_be_undone() -> None:
     while can_undo(at) and undone < 10:
         at.button(key="undo_last_step").click().run()
         undone += 1
-    assert undone == 5 and len(at.session_state["recipe"]) == 2
+    assert undone == 5 and len(at.session_state["working_data"].recipe) == 2
 
 
 def test_undo_after_a_split_discards_the_split() -> None:
     at = new_app(load_breast_cancer(as_frame=True).frame)
     delete_columns(at, ["mean radius"])
     split(at, "target")
-    assert at.session_state["X_train"] is not None
+    assert at.session_state["data_split"] is not None
     at.button(key="undo_last_step").click().run()
-    assert at.session_state["X_train"] is None and any("changed since it was split" in w.value for w in at.warning)
+    assert at.session_state["data_split"] is None and any("changed since it was split" in w.value for w in at.warning)
 
 
 def test_data_check_names_common_problems() -> None:
@@ -64,7 +64,7 @@ def test_near_leak_is_a_warning_only() -> None:
     at = new_app(data)
     at.selectbox(key="target").select("target").run()
     assert any("score" in w.value and "correlated" in w.value for w in at.warning)
-    assert "score" in at.session_state["df"].columns
+    assert "score" in at.session_state["working_data"].df.columns
 
 
 def test_imbalanced_classes_are_flagged() -> None:

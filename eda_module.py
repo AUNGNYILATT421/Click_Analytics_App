@@ -204,14 +204,9 @@ def show_eda(df: pd.DataFrame) -> None:
             
             col1, col2, col3 = st.columns([1,0.7,1])
             if col2.button("Delete", use_container_width=True):
-                st.session_state.all_the_process += f"""
-# Delete Columns
-df.drop(columns={col_to_delete}, inplace=True)
-\n """
                 progress_bar()
                 df.drop(columns=col_to_delete, inplace=True)
-                record_step({"op": "drop_columns", "columns": list(col_to_delete), "label": f"Deleted columns {list(col_to_delete)}"})
-                st.session_state.df = df
+                record_step({"op": "drop_columns", "columns": list(col_to_delete), "label": f"Deleted columns {list(col_to_delete)}"}, df)
                 st.success(f"The Columns **`{col_to_delete}`** are Deleted Successfully!")
 
 
@@ -232,16 +227,10 @@ df.drop(columns={col_to_delete}, inplace=True)
                 new_line()
                 col1, col2, col3 = st.columns([1,0.7,1])
                 if col2.button("Delete", use_container_width=True, key="delete_rows_apply", disabled=bool(problem)):
-                    st.session_state.all_the_process += f"""
-# Delete Rows
-df.drop(index={rows}, inplace=True)
-df.reset_index(drop=True, inplace=True)
-\n """
                     progress_bar()
                     df.drop(index=rows, inplace=True)
                     df.reset_index(drop=True, inplace=True)
-                    record_step({"op": "rows", "label": f"Deleted {len(rows)} rows (training data only)"})
-                    st.session_state.df = df
+                    record_step({"op": "rows", "label": f"Deleted {len(rows)} rows (training data only)"}, df)
                     st.success(f"**{len(rows)}** rows have been deleted. The remaining **{len(df)}** rows have been renumbered from 0.")
 
 
@@ -275,16 +264,10 @@ df.reset_index(drop=True, inplace=True)
                 st.write(f"This DataFrame has **{n_dup}** rows that are exact copies of an earlier row.")
                 col1, col2, col3 = st.columns([1,0.7,1])
                 if col2.button("Remove", use_container_width=True, key="remove_duplicates"):
-                    st.session_state.all_the_process += f"""
-# Remove Duplicate Rows
-df.drop_duplicates(inplace=True)
-df.reset_index(drop=True, inplace=True)
-\n """
                     progress_bar()
                     df.drop_duplicates(inplace=True)
                     df.reset_index(drop=True, inplace=True)
-                    record_step({"op": "rows", "label": f"Removed {n_dup} duplicate rows (training data only)"})
-                    st.session_state.df = df
+                    record_step({"op": "rows", "label": f"Removed {n_dup} duplicate rows (training data only)"}, df)
                     st.success(f"**{n_dup}** duplicate rows have been removed.")
 
 
@@ -314,15 +297,10 @@ df.reset_index(drop=True, inplace=True)
                 new_line()
                 col1, col2, col3 = st.columns([1,0.7,1])
                 if col2.button("Convert", use_container_width=True, key="convert_apply", disabled=bool(problems)):
-                    st.session_state.all_the_process += f"""
-# Change Data Type to {new_type}
-# columns: {cols_to_convert}
-\n """
                     progress_bar()
                     for col, result in converted.items():
                         df[col] = result
-                    record_step({"op": "convert", "columns": list(converted), "to": new_type, "label": f"Converted {list(converted)} to {new_type}"})
-                    st.session_state.df = df
+                    record_step({"op": "convert", "columns": list(converted), "to": new_type, "label": f"Converted {list(converted)} to {new_type}"}, df)
                     st.success(f"The Columns **`{cols_to_convert}`** have been converted to **{new_type}**.")
 
 

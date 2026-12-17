@@ -143,7 +143,7 @@ def apply_encoding(df: pd.DataFrame, features: list[str],
         encoder = OrdinalEncoder()
         df[features] = encoder.fit_transform(df[features])
         record_step({"op": "ordinal", "label": f"Ordinal encoded {list(features)}",
-                     "mappings": {f: {c: i for i, c in enumerate(cats) if not pd.isna(c)} for f, cats in zip(features, encoder.categories_)}})
+                     "mappings": {f: {c: i for i, c in enumerate(cats) if not pd.isna(c)} for f, cats in zip(features, encoder.categories_)}}, df)
         st.success(f"The Categories of the features **`{features}`** have been encoded using Ordinal Encoding.")
         
     elif method == "One Hot Encoding":
@@ -156,8 +156,7 @@ def apply_encoding(df: pd.DataFrame, features: list[str],
             categories = {str(c) for c in df[f].dropna().unique()}
             one_hot[f] = (categories, [(d, d[len(f) + 1:]) for d in dummies.columns
                                        if d.startswith(f"{f}_") and d[len(f) + 1:] in categories])
-        record_step({"op": "one_hot", "columns": one_hot, "label": f"One Hot encoded {list(features)}"})
-        st.session_state['df'] = pd.concat([df.drop(columns=features), dummies], axis=1)
+        record_step({"op": "one_hot", "columns": one_hot, "label": f"One Hot encoded {list(features)}"}, pd.concat([df.drop(columns=features), dummies], axis=1))
         st.session_state['encoding_message'] = f"The Categories of the features **`{features}`** have been encoded using One Hot Encoding."
         st.rerun()
 
@@ -167,5 +166,5 @@ def apply_encoding(df: pd.DataFrame, features: list[str],
             freq = df[feature].value_counts() / len(df)
             df[feature] = df[feature].map(freq)
             mappings[feature] = freq.to_dict()
-        record_step({"op": "count_frequency", "mappings": mappings, "label": f"Count Frequency encoded {list(features)}"})
+        record_step({"op": "count_frequency", "mappings": mappings, "label": f"Count Frequency encoded {list(features)}"}, df)
         st.success(f"The Categories of the features **`{features}`** have been encoded using Count Frequency Encoding.")

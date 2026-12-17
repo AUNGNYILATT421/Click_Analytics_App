@@ -6,12 +6,16 @@ Type hints elsewhere refer to these names, e.g. build_input_schema(...) -> Input
 
 TypedDict:  a normal dict, with the keys it must have and the type of each value written down.
             Python doesn't check it while running; it documents the shape and lets VS Code warn about typos in keys.
-NamedTuple: a tuple whose parts also have names. It still unpacks like a tuple, but settings.metric is clearer
-            than settings[1].
+NamedTuple: a tuple whose parts also have names: part.X instead of part[0].
+dataclass:  a class that only holds values, written as a list of fields. Used for the few objects kept in
+            st.session_state (session_state.py).
 """
 
+from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, NotRequired, TypedDict
 
+import numpy as np
+import pandas as pd
 from flaml import AutoML
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
@@ -108,6 +112,43 @@ class ColumnInfo(TypedDict):
 InputSchema = dict[str, ColumnInfo]      # column name -> what kind of value it takes
 
 
+# ---- The loaded data (recipe.py, undo.py) --------------------------------------------------------------------------
+
+class UndoSnapshot(TypedDict):
+    # One kept copy of the data in the undo history
+    steps: int                  # how many recipe steps had been applied when the copy was made
+    df: pd.DataFrame | None     # the copy of the data; None when the data was too large to copy
+    recipe: list[RecipeStep]    # the recipe at that moment, so Undo restores the steps list too
+    bytes: int                  # memory used by the copy, for the 200 MB history budget
+
+@dataclass(eq=False)     # eq=False: two objects are equal only if they are the same one (DataFrames can't be compared with ==)
+class WorkingData:
+    # The data being prepared and its history. Read it with session_state.working_data(), replace it with
+    # session_state.set_working_data(); every change goes through recipe.record_step
+    df: pd.DataFrame
+    input_schema: InputSchema                                   # the columns as loaded, before any change
+    recipe: list[RecipeStep] = field(default_factory=list)      # the steps applied so far, in order
+    undo_history: list[UndoSnapshot] = field(default_factory=list)
+
+
+# ---- Data splitting (data_splitting.py) -----------------------------------------------------------------------------
+
+SetName = Literal["Train", "Validation", "Test"]
+Fingerprint = tuple[tuple[str, ...], tuple[str, ...], int]      # (column names, dtypes, one number computed from every value)
+
+class SplitPart(NamedTuple):
+    X: pd.DataFrame     # the features
+    y: pd.Series        # the target
+
+@dataclass(eq=False)
+class DataSplit:
+    # The data as it was really split; the Data Splitting dropdowns can be changed afterwards.
+    # Read it with session_state.data_split(), replace it with session_state.set_data_split()
+    parts: dict[SetName, SplitPart]     # in the order Train, Validation (three-way split only), Test
+    target: str                         # the column to predict
+    fingerprint: Fingerprint            # of the data it was made from, to notice later changes (data_splitting.data_fingerprint)
+
+
 # ---- Training (model_building.py), also used by evaluation and prediction --------------------------------------
 
 ProblemType = Literal["Classification", "Regression"]
@@ -117,12 +158,25 @@ ProblemType = Literal["Classification", "Regression"]
 TrainedModel = AutoML | Pipeline
 
 
-class TrainedSettings(NamedTuple):
-    # What the model was optimised for: written by model_building, read by cross_validation
-    metric_label: str           # the name shown to users, e.g. "F1 Score"
-    metric: str                 # FLAML's name for it, e.g. "macro_f1"
+@dataclass(eq=False)
+class TrainedRun:
+    # One trained model and everything that belongs to it, so it is replaced or forgotten as a whole
+    # (session_state.set_trained_run). Read it with session_state.trained_run()
+
+    # Set once, by model_building.fit_and_store. These say what was really trained; the page's dropdowns can change later
+    model: TrainedModel
+    target: str                 # the column the model predicts
     problem_type: ProblemType
+    metric_label: str           # what it was optimised for, as shown to users, e.g. "F1 Score"
+    metric: str                 # FLAML's name for it, e.g. "macro_f1"
     balanced: bool              # True when rare classes were given more weight in training
+    leaderboard: pd.DataFrame   # best validation score of each model type (model_building.automl_leaderboard)
+
+    # Results, empty until the user asks for them
+    predictions: dict[SetName, np.ndarray] = field(default_factory=dict)    # one entry per part of the split
+    metrics: pd.DataFrame = field(default_factory=pd.DataFrame)             # one column per evaluation metric, one row per set
+    importance: pd.DataFrame | None = None                                  # columns "feature", "mean", "std"
+    cross_validation: tuple[np.ndarray | None, int | str] | None = None     # (scores, number of folds) or (None, why it failed)
 
 
 class ModelBundle(TypedDict):

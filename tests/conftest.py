@@ -12,7 +12,8 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 from streamlit.testing.v1.element_tree import Button, Checkbox
-from schemas import ProblemType
+from recipe import build_input_schema
+from schemas import ProblemType, WorkingData
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -54,7 +55,7 @@ def new_app(df: pd.DataFrame | None = None, timeout: float = 600) -> AppTest:
     # timeout: seconds one run of the app may take
     at = AppTest.from_file(APP, default_timeout=timeout)
     if df is not None:
-        at.session_state["df"] = df.copy()
+        at.session_state["working_data"] = WorkingData(df.copy(), build_input_schema(df))
     at.run()
     return at
 
@@ -146,7 +147,7 @@ def trained_titanic() -> TrainedApp:
     prepare_titanic(at)
     split(at, "Survived")
     train(at, "Classification")
-    assert at.session_state["trained_model"] is not None, errors(at)
+    assert at.session_state["trained_run"] is not None, errors(at)
     return at, raw
 
 

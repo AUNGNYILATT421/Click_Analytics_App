@@ -19,7 +19,8 @@ import team_store
 from model_building import model_bundle, model_bytes
 from prediction import predict_file, predict_one
 from recipe import feature_sources
-from schemas import ModelBundle, Team, TeamModel, User
+from schemas import ModelBundle, Team, TeamModel, TrainedRun, User
+from session_state import trained_run, working_data
 from team_store import StoreError
 
 
@@ -54,7 +55,7 @@ def _open(user: User, team: Team, record: TeamModel) -> OpenedModel | None:
 def show_use_model(user: User, team: Team | None) -> None:
     # Start page, while no data is loaded: choose one of the team's models and predict new rows with it
     ss = st.session_state
-    if team is None or ss.get("df") is not None:        # df is set when a file was loaded earlier in this run
+    if team is None or working_data() is not None:     # set when a file was loaded earlier in this run
         return
     st.markdown("#### Team models")
     try:
@@ -91,12 +92,11 @@ def show_use_model(user: User, team: Team | None) -> None:
         predict_file(*inputs)
 
 
-def _validation_score() -> float | None:
-    # The selected model's score in the leaderboard (model_building.automl_leaderboard)
-    board = st.session_state.get("automl_leaderboard")
-    if board is None or board.empty:
+def _validation_score(run: TrainedRun) -> float | None:
+    # The selected model's score in the leaderboard
+    if run.leaderboard.empty:
         return None
-    selected = board[board["Model"].str.endswith("(selected)")]
+    selected = run.leaderboard[run.leaderboard["Model"].str.endswith("(selected)")]
     return float(selected.iloc[0, 1]) if len(selected) else None
 
 
@@ -104,8 +104,8 @@ def show_save_model(user: User, team: Team | None) -> None:
     # End of the page, while data is loaded: save the trained model to the team
     ss = st.session_state
     ss.pop("team_model", None)      # a team model used on the start page isn't needed any more: free its memory
-    trained = ss.get("trained_model") if ss.get("trained_model_bool") else None
-    if team is None or trained is None:
+    run = trained_run()
+    if team is None or run is None:
         return
     message: str | None = ss.pop("team_model_message", None)
     if message:
@@ -117,13 +117,13 @@ def show_save_model(user: User, team: Team | None) -> None:
                               "steps, but not the training rows.")
     if not st.button("Save model", key="save_team_model", disabled=not name.strip()):
         return
-    bundle = model_bundle(trained)
+    bundle = model_bundle(run)
     project = ss.get("team_project")
     try:
         with st.spinner("Saving the model..."):
             team_store.get_store().save_model(
                 team["id"], user["email"], name, model_bytes(bundle), bundle["problem_type"], str(bundle["target"]),
-                metric=ss["trained_settings"][0], score=_validation_score(),
+                metric=run.metric_label, score=_validation_score(run),
                 project_name=project["name"] if project and project["team_id"] == team["id"] else None)
     except StoreError as e:
         st.error(str(e))

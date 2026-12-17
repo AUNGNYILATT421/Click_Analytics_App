@@ -112,4 +112,4 @@ def test_reset_app_keeps_the_current_team(fake_team_storage: TeamStore) -> None:
     at.selectbox(key="team_id").select(second["id"]).run()
     button(at, "Reset App").click().run()
     at.button(key="reset").click().run()
-    assert at.session_state["df"] is None and at.selectbox(key="team_id").value == second["id"]
+    assert at.session_state["working_data"] is None and at.selectbox(key="team_id").value == second["id"]

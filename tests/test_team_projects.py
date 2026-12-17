@@ -47,8 +47,8 @@ def test_a_saved_project_opens_again_with_its_data_and_steps(fake_team_storage: 
     again = new_app()
     open_project(again, at.session_state["team_project"]["id"])
     assert not errors(again)
-    pd.testing.assert_frame_equal(again.session_state["df"], at.session_state["df"])
-    assert [s["label"] for s in again.session_state["recipe"]] == [s["label"] for s in at.session_state["recipe"]]
+    pd.testing.assert_frame_equal(again.session_state["working_data"].df, at.session_state["working_data"].df)
+    assert [s["label"] for s in again.session_state["working_data"].recipe] == [s["label"] for s in at.session_state["working_data"].recipe]
     assert not [s for s in again.selectbox if s.key == "open_team_project"]     # only offered while no data is loaded
 
 
@@ -61,7 +61,7 @@ def test_saving_again_makes_a_new_version(fake_team_storage: TeamStore, team_id:
     assert [(r["name"], r["version"]) for r in rows] == [("Titanic study", 2)]
     again = new_app()
     open_project(again, rows[0]["id"])
-    assert "Cabin" not in again.session_state["df"].columns
+    assert "Cabin" not in again.session_state["working_data"].df.columns
 
 
 def test_a_teammates_newer_version_is_never_overwritten(fake_team_storage: TeamStore, team_id: str) -> None:
@@ -75,7 +75,7 @@ def test_a_teammates_newer_version_is_never_overwritten(fake_team_storage: TeamS
     [row] = fake_team_storage.projects(team_id, ME)
     assert fake_team_storage.load_project(team_id, ME, row) == theirs
     # The refused work is still on the page and can be saved under another name
-    assert len(at.session_state["df"]) == 600
+    assert len(at.session_state["working_data"].df) == 600
     save_as_new(at, "Titanic study (mine)")
     assert not errors(at) and len(fake_team_storage.projects(team_id, ME)) == 2
 
@@ -86,7 +86,7 @@ def test_opening_gets_the_latest_version(fake_team_storage: TeamStore, team_id: 
     at = new_app()
     fake_team_storage.overwrite_project(team_id, FRIEND, row, project_file(titanic_like().head(50)))
     open_project(at, row["id"])
-    assert not errors(at) and len(at.session_state["df"]) == 50 and at.session_state["team_project"]["version"] == 2
+    assert not errors(at) and len(at.session_state["working_data"].df) == 50 and at.session_state["team_project"]["version"] == 2
 
 
 def test_a_name_already_used_is_refused(fake_team_storage: TeamStore, team_id: str) -> None:
@@ -119,7 +119,7 @@ def test_a_damaged_project_is_explained(fake_team_storage: TeamStore, team_id: s
     row = fake_team_storage.save_new_project(team_id, FRIEND, "Broken", b"not a zip")
     at = new_app()
     open_project(at, row["id"])
-    assert any("can't be opened" in e.value for e in at.error) and at.session_state["df"] is None
+    assert any("can't be opened" in e.value for e in at.error) and at.session_state["working_data"] is None
 
 
 def test_without_a_team_nothing_about_projects_is_shown() -> None:

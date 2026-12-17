@@ -128,22 +128,18 @@ def display_transformation_options(st: ModuleType, df: pd.DataFrame) -> None:
                 # Depending on the transformation selected
                 if trans == "Log Transformation":
                     df[trans_feat] = np.log1p(df[trans_feat].astype(float))
-                    st.session_state['df'] = df
                     st.success("Numerical features have been transformed using Log Transformation.")
                 elif trans == "Square Root Transformation":
                     x2 = df[trans_feat].astype(float)
                     df[trans_feat] = np.sign(x2) * np.sqrt(np.abs(x2))
-                    st.session_state['df'] = df
                     st.success("Numerical features have been transformed using Square Root Transformation.")
                 elif trans == "Cube Root Transformation":
                     df[trans_feat] = np.cbrt(df[trans_feat])
-                    st.session_state['df'] = df
                     st.success("Numerical features have been transformed using Cube Root Transformation.")
                 elif trans == "Exponential Transformation":
                     df[trans_feat] = np.exp(df[trans_feat])
-                    st.session_state['df'] = df
                     st.success("Numerical features have been transformed using Exponential Transformation.")
-                record_step({"op": "transform", "method": trans, "columns": list(trans_feat), "label": f"{trans} of {list(trans_feat)}"})
+                record_step({"op": "transform", "method": trans, "columns": list(trans_feat), "label": f"{trans} of {list(trans_feat)}"}, df)
 
         # Show DataFrame Button
         new_line()

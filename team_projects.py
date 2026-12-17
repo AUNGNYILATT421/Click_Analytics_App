@@ -12,7 +12,8 @@ import streamlit as st
 
 import team_store
 from project_file import ProjectError, load_project, project_bytes
-from schemas import Team, TeamProject, User
+from schemas import Team, TeamProject, User, WorkingData
+from session_state import set_working_data, working_data
 from team_store import StoreError
 
 
@@ -24,7 +25,7 @@ def _describe(project: TeamProject) -> str:
 
 def show_open_project(user: User, team: Team | None) -> None:
     # Start page, while no data is loaded: choose one of the team's projects and open it
-    if team is None or st.session_state.get("df") is not None:      # df is set when a file was loaded earlier in this run
+    if team is None or working_data() is not None:       # set when a file was loaded earlier in this run
         return
     st.markdown("#### Team projects")
     try:
@@ -54,7 +55,7 @@ def show_open_project(user: User, team: Team | None) -> None:
         st.error(f"This project can't be opened: {e}.")
         return
     ss = st.session_state
-    ss["df"], ss["input_schema"], ss["recipe"] = df, schema, recipe
+    set_working_data(WorkingData(df, schema, recipe))
     ss["team_project"] = project
     ss["project_message"] = (f"Team project opened: {len(df):,} rows × {df.shape[1]:,} columns and {len(recipe)} recorded steps. "
                              "Split the data and train a model to continue.")
@@ -65,9 +66,9 @@ def _save(action: Callable[[bytes], TeamProject], message: str) -> None:
     # action: stores the project file it is given and returns the saved project's row
     # A refused save is shown as an error and the page goes on: the work is kept, and the name box below the
     # "Save new version" button is still drawn, so it can be saved under a new name straight away
-    ss = st.session_state
+    ss, work = st.session_state, working_data()
     try:
-        project = action(project_bytes(ss["df"], ss["input_schema"], ss["recipe"]))
+        project = action(project_bytes(work.df, work.input_schema, work.recipe))
     except StoreError as e:
         st.error(str(e))
         return
