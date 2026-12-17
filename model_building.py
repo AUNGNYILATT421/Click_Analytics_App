@@ -210,16 +210,10 @@ def automl_leaderboard(automl: AutoML, metric: str, metric_label: str, problem_t
         board.index += 1
     return board
 
-def fit_and_store(X_train: pd.DataFrame | None, y_train: pd.Series | None, problem_type: ProblemType,
+def fit_and_store(X_train: pd.DataFrame, y_train: pd.Series, problem_type: ProblemType,
                   metric_label: str, model_labels: list[str], time_budget: int) -> None:
     # metric_label and model_labels are the names shown to users (keys of AUTOML_METRICS / AUTOML_MODELS);
     # time_budget is in seconds. The result is stored with set_trained_run, not returned
-    # Mark the model as trained only after the search succeeds, so evaluation never uses a stale model
-    if X_train is None or y_train is None:
-        set_trained_run(None)
-        st.error("Please split the data before training a model.")
-        return
-
     metric = flaml_metric(AUTOML_METRICS[problem_type][metric_label], y_train)
     estimators = [AUTOML_MODELS[problem_type][label] for label in model_labels]
     settings = dict(task=problem_type.lower(), metric=metric, estimator_list=estimators, time_budget=time_budget, seed=42, verbose=0)
@@ -346,7 +340,7 @@ def show_permutation_importance(run: TrainedRun, X_test: pd.DataFrame, y_test: p
         st.pyplot(fig)
         plt.close(fig)
 
-def display_model_building_options(X_train: pd.DataFrame | None, y_train: pd.Series | None) -> None:
+def display_model_building_options(X_train: pd.DataFrame, y_train: pd.Series) -> None:
 
     new_line()
     st.markdown("### Building the Model")
@@ -386,7 +380,7 @@ def display_model_building_options(X_train: pd.DataFrame | None, y_train: pd.Ser
                          help="Scales features using statistics from the training set only, so no test data leaks into training.")
 
         # Imbalanced classes: accuracy can look good while the small classes are never predicted
-        if problem_type == "Classification" and y_train is not None:
+        if problem_type == "Classification":
             minority, share = class_balance(y_train)
             if minority:
                 st.info(f"**Imbalanced classes:** {short_list([str(c) for c in minority])} "

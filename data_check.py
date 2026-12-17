@@ -86,7 +86,7 @@ def show_data_check(df: pd.DataFrame) -> None:
             st.warning(f"**{title}**{': ' + short_list([str(c) for c in cols]) if cols else ''}. {advice}")
 
 
-def _cached_issues_for(df: pd.DataFrame, key: tuple) -> list[DataIssue]:
+def _cached_issues_for(df: pd.DataFrame, key: tuple[tuple[str, ...], tuple[int, int]]) -> list[DataIssue]:
     # key: (labels of the recipe steps so far, shape of the data); a new key means the data changed
     # Keep the last result in the session (cheaper than hashing the whole DataFrame for st.cache_data)
     saved = st.session_state.get('data_check')
