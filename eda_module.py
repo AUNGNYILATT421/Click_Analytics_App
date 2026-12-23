@@ -6,6 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 import plotly.express as px
+import plotly.graph_objects as go
 from wordcloud import WordCloud
 from utils import new_line
 from progress_bar import progress_bar
@@ -83,6 +84,23 @@ def parse_row_indices(text: str, index: pd.Index) -> tuple[list[int] | None, str
     if len(rows) == len(index):
         return None, "You can't delete every row"
     return rows, None
+
+CORRELATION_LABEL_LIMIT = 15     # above this many columns the cells are too small for numbers: hover instead
+
+def correlation_heatmap(corr: pd.DataFrame) -> go.Figure:
+    # corr: a correlation matrix (values from -1 to 1), same columns as rows
+    # Lower half only, since each pair appears twice; red = negative, blue = positive, light gray = no relationship
+    n = len(corr)
+    lower = corr.round(2).where(np.tril(np.ones((n, n), dtype=bool)))
+    fig = px.imshow(lower, zmin=-1, zmax=1, aspect="auto",
+                    color_continuous_scale=[(0, "#c62f30"), (0.5, "#efefef"), (1, "#1b64be")],
+                    text_auto=".2f" if n <= CORRELATION_LABEL_LIMIT else False)
+    fig.update_traces(hovertemplate="%{y} and %{x}: %{z:.2f}<extra></extra>", hoverongaps=False)
+    fig.update_layout(height=min(900, max(380, 32 * n + 160)), plot_bgcolor="white", margin=dict(l=10, r=10, t=10, b=10),
+                      coloraxis_colorbar=dict(title="Correlation", tickvals=[-1, -0.5, 0, 0.5, 1]))
+    fig.update_xaxes(tickangle=-45, showgrid=False)
+    fig.update_yaxes(showgrid=False)
+    return fig
 
 def show_eda(df: pd.DataFrame) -> None:
     # Assuming necessary imports are available like numpy, pandas, seaborn, matplotlib, etc.
@@ -163,9 +181,7 @@ def show_eda(df: pd.DataFrame) -> None:
         if corr:
             numeric_df = df.select_dtypes(include='number')
             if numeric_df.corr().columns.tolist():
-                fig, ax = plt.subplots()
-                sns.heatmap(numeric_df.corr(), cmap='Blues', annot=True, ax=ax)
-                st.pyplot(fig)
+                st.plotly_chart(correlation_heatmap(numeric_df.corr()), use_container_width=True)
                 new_line()
             else:
                 st.info("There is no Numerical Features.")

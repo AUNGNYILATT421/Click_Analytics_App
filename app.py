@@ -73,55 +73,59 @@ col3.button("Write URL", key="write_url", use_container_width=True, on_click=url
 
 
 # No Data
+# The loading inputs go away once data is loaded. They live in one fixed slot that stays on the page (empty after loading),
+# so the sections below keep their place: a section whose place on the page changes is redrawn closed (e.g. Show EDA)
+loading = st.empty()
 if working_data() is None:
+    with loading.container():
 
-    # Upload
-    if uploading_way == "upload":
-        uploaded_file = st.file_uploader("Upload the Dataset", type=["csv", "xlsx", "xls", "zip"],
-                                         help="A CSV or Excel file, or a project saved with Save Project (.zip).")
-        if uploaded_file:
-            if uploaded_file.name.lower().endswith(".zip"):
-                # A saved project: the data plus the recorded steps (split and train again after opening)
+        # Upload
+        if uploading_way == "upload":
+            uploaded_file = st.file_uploader("Upload the Dataset", type=["csv", "xlsx", "xls", "zip"],
+                                             help="A CSV or Excel file, or a project saved with Save Project (.zip).")
+            if uploaded_file:
+                if uploaded_file.name.lower().endswith(".zip"):
+                    # A saved project: the data plus the recorded steps (split and train again after opening)
+                    try:
+                        df, schema, recipe = load_project(uploaded_file)
+                        set_working_data(WorkingData(df, schema, recipe))
+                        st.session_state['project_message'] = (f"Project opened: {len(df):,} rows × {df.shape[1]:,} columns and "
+                                                               f"{len(recipe)} recorded steps. Split the data and train a model to continue.")
+                    except ProjectError as e:
+                        st.error(f"This project can't be opened: {e}.")
+                else:
+                    try:
+                        df = load_data(uploaded_file)
+                        set_working_data(WorkingData(df, build_input_schema(df)))
+                    except Exception as e:
+                        st.error(f"Error loading the file: {e}")
+
+        # Sample data: small datasets bundled with scikit-learn (no download needed)
+        elif uploading_way == "sample":
+            from sklearn import datasets
+            samples = {"Breast Cancer (classification, 569 rows)": datasets.load_breast_cancer,
+                       "Wine (3-class classification, 178 rows)": datasets.load_wine,
+                       "Diabetes (regression, 442 rows)": datasets.load_diabetes}
+            choice = st.selectbox("Choose a sample dataset", list(samples), index=None, placeholder="Choose…")
+            if choice:
+                df = samples[choice](as_frame=True).frame
+                set_working_data(WorkingData(df, build_input_schema(df)))
+
+        # URL
+        elif uploading_way == "url":
+            url = st.text_input("Enter URL")
+            if url:
                 try:
-                    df, schema, recipe = load_project(uploaded_file)
-                    set_working_data(WorkingData(df, schema, recipe))
-                    st.session_state['project_message'] = (f"Project opened: {len(df):,} rows × {df.shape[1]:,} columns and "
-                                                           f"{len(recipe)} recorded steps. Split the data and train a model to continue.")
-                except ProjectError as e:
-                    st.error(f"This project can't be opened: {e}.")
-            else:
-                try:
-                    df = load_data(uploaded_file)
+                    df = load_data(url)
                     set_working_data(WorkingData(df, build_input_schema(df)))
                 except Exception as e:
-                    st.error(f"Error loading the file: {e}")
+                    st.error(f"Error loading the URL: {e}")
 
-    # Sample data: small datasets bundled with scikit-learn (no download needed)
-    elif uploading_way == "sample":
-        from sklearn import datasets
-        samples = {"Breast Cancer (classification, 569 rows)": datasets.load_breast_cancer,
-                   "Wine (3-class classification, 178 rows)": datasets.load_wine,
-                   "Diabetes (regression, 442 rows)": datasets.load_diabetes}
-        choice = st.selectbox("Choose a sample dataset", list(samples), index=None, placeholder="Choose…")
-        if choice:
-            df = samples[choice](as_frame=True).frame
-            set_working_data(WorkingData(df, build_input_schema(df)))
+        # The current team's saved projects and models
+        show_open_project(user, team)
+        show_use_model(user, team)
 
-    # URL
-    elif uploading_way == "url":
-        url = st.text_input("Enter URL")
-        if url:
-            try:
-                df = load_data(url)
-                set_working_data(WorkingData(df, build_input_schema(df)))
-            except Exception as e:
-                st.error(f"Error loading the URL: {e}")
 
-    # The current team's saved projects and models
-    show_open_project(user, team)
-    show_use_model(user, team)
-    
-    
 # Dataframe
 data = working_data()
 if data is not None:
@@ -133,9 +137,11 @@ if data is not None:
 
     st.divider()
     new_line()
+    # Shown once, in a slot that stays on the page, so the sections below keep their place when it goes away
+    message_slot = st.empty()
     message = st.session_state.pop('project_message', None)
     if message:
-        st.success(message)
+        message_slot.success(message)
 
     # Common data problems, in plain language
     show_data_check(df)
